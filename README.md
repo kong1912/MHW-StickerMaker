@@ -25,7 +25,9 @@ cargo build --release
 
 The exe is `rust/target/release/StickerMaker.exe` and runs on its own. The game's sticker files in `rust/assets/vanilla` are built into it. A `vanilla` folder next to the exe with valid `chat_stampNN_ID.tex` files is used instead, if present. `stubs/webbrowser` is a small stand-in crate so the build needs no web-browser crate.
 
-Command-line checks: `--test` (decode all 30 game files and re-pack them; the untouched blocks must stay the same), `--encpng <in.png> --out <out.png>` (BC7 round trip of a 128 x 512 picture), `--loadpic <picture> --out <png>`, and `--shot <png> [--select set,sticker] [--zip] [--size WxH] [--help-window] [--keys ...]` (window screenshots for review). `STICKERMAKER_HOME` sets the app folder.
+Tests: `cargo test` (unit tests, no game files needed). Before a pull request also run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`; GitHub Actions runs all of them on every push (`.github/workflows/ci.yml`) and keeps the built exe as a download.
+
+Command-line checks: `--test` (decode all 30 game files and re-pack them; the untouched blocks must stay the same), `--encpng <in.png> --out <out.png>` (BC7 round trip of a 128 x 512 picture), `--loadpic <picture> --out <png>`, and `--shot <png> [--select set,sticker] [--zip] [--size WxH] [--help-window] [--keys ...] [--drop "a.png|b.png"]` (window screenshots for review). `STICKERMAKER_HOME` sets the app folder.
 
 ## Credits
 - The sticker file layout was first documented by eigeen in [mhw-stickers-helper](https://github.com/eigeen/mhw-stickers-helper) (MIT licence); it was checked again against the game's files.
