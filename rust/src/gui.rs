@@ -51,7 +51,6 @@ pub struct App {
     checker: Option<TextureHandle>,
     shot: Option<(PathBuf, u32, bool)>,
     shot_zip: bool,
-    load_err: Option<String>,
     scroll_sel: u32,
     shot_keys: Vec<(Key, egui::Modifiers)>,
 }
@@ -66,14 +65,7 @@ impl App {
         style.spacing.item_spacing = vec2(8.0, 6.0);
         style.spacing.button_padding = vec2(10.0, 5.0);
         cc.egui_ctx.set_style(style);
-        let mut game = vec![]; let mut load_err = None;
-        for i in 0..30 {
-            let p = root.join("vanilla").join(format!("chat_stamp{:02}_ID.tex", i));
-            match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|d| tex::read(&d)) {
-                Ok(t) => game.push(t),
-                Err(e) => { load_err = Some(format!("Cannot read {}: {}", p.display(), e)); break; }
-            }
-        }
+        let (game, _) = tex::load_vanilla(&root);
         let game_tex = game.iter().enumerate().map(|(i, t)| {
             cc.egui_ctx.load_texture(format!("game{}", i), egui::ColorImage::from_rgba_unmultiplied([tex::TW, tex::TH], &t.rgba), TextureOptions::LINEAR)
         }).collect();
@@ -85,7 +77,7 @@ impl App {
         App {
             root, game, game_tex, edits, edit_tex: BTreeMap::new(), pic_tex: HashMap::new(), sel: (0, 0), mod_name: st.mod_name,
             status, last_zip: None, save_due: false, last_save: 0.0, undo: vec![], redo: vec![], last_ck: None, show_help: false, checker: None,
-            shot: shot.map(|p| (p, 0, false)), shot_zip, load_err, scroll_sel: 3, shot_keys: vec![],
+            shot: shot.map(|p| (p, 0, false)), shot_zip, scroll_sel: 3, shot_keys: vec![],
         }
     }
 
@@ -293,7 +285,7 @@ impl eframe::App for App {
                 let te = ui.add(egui::TextEdit::singleline(&mut self.mod_name).desired_width(220.0).font(f(14.0)).hint_text("My Chat Stickers"));
                 if te.changed() { self.save_due = true; }
                 let n = self.edits.len();
-                if btn(ui, "  Make mod zip  ", true, false, n > 0 && self.load_err.is_none()).clicked() { self.make_zip(); }
+                if btn(ui, "  Make mod zip  ", true, false, n > 0).clicked() { self.make_zip(); }
                 let zip_ok = self.last_zip.as_ref().map_or(false, |z| z.exists());
                 if btn(ui, "Show zip", false, false, zip_ok).on_hover_text("Open the out folder with the new zip picked").clicked() {
                     if let Some(z) = &self.last_zip { show_in_explorer(z); }
@@ -305,8 +297,8 @@ impl eframe::App for App {
                 ui.label(egui::RichText::new(format!("{} changed  →  out\\{}.zip", plural(n, "sticker", "stickers"), clean_name(&self.mod_name))).font(f(13.0)).color(SUB));
             });
             let (t, err) = &self.status;
-            let msg = if let Some(e) = &self.load_err { e.clone() } else if t.is_empty() { "The zip goes into the app's \"out\" folder. Nothing is copied into the game or your mod manager.".to_string() } else { t.clone() };
-            ui.add(egui::Label::new(egui::RichText::new(msg).font(f(13.0)).color(if *err || self.load_err.is_some() { RED } else { SUB })).truncate());
+            let msg = if t.is_empty() { "The zip goes into the app's \"out\" folder. Nothing is copied into the game or your mod manager.".to_string() } else { t.clone() };
+            ui.add(egui::Label::new(egui::RichText::new(msg).font(f(13.0)).color(if *err { RED } else { SUB })).truncate());
         });
 
         // sticker list: thumbnails shrink on narrow windows so the editor keeps its room
@@ -358,14 +350,6 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE).inner_margin(egui::Margin::symmetric(22.0, 14.0))).show(ctx, |ui| {
-            if self.game.len() < 30 {
-                ui.add_space(40.0);
-                ui.label(egui::RichText::new("The game's sticker files are missing").font(fb(22.0)).color(RED));
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new(format!("The app needs the folder \"vanilla\" with chat_stamp00_ID.tex ... chat_stamp29_ID.tex next to StickerMaker.exe.\nIt looked in: {}\n\n{}",
-                    self.root.join("vanilla").display(), self.load_err.clone().unwrap_or_default())).font(f(14.0)).color(INK));
-                return;
-            }
             egui::ScrollArea::both().auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| { self.editor(ui, ctx, now, &mut acts); });
         });
 

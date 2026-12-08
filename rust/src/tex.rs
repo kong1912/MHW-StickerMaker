@@ -24,6 +24,58 @@ pub fn read(d: &[u8]) -> Result<Tex, String> {
     Ok(Tex { header: d[..off].to_vec(), blocks, rgba })
 }
 
+/// The game's 30 sticker files (Capcom), built into the exe so the app works without unpacking anything.
+static EMBEDDED: [&[u8]; 30] = [
+    include_bytes!("../assets/vanilla/chat_stamp00_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp01_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp02_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp03_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp04_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp05_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp06_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp07_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp08_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp09_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp10_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp11_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp12_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp13_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp14_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp15_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp16_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp17_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp18_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp19_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp20_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp21_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp22_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp23_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp24_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp25_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp26_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp27_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp28_ID.tex"),
+    include_bytes!("../assets/vanilla/chat_stamp29_ID.tex"),
+];
+
+/// Load the 30 game sticker files. A valid file in `root/vanilla` is used first (lets people swap in their own copy);
+/// anything missing or unreadable there falls back to the copy built into the exe.
+/// Returns the files and how many came from the disk folder.
+pub fn load_vanilla(root: &std::path::Path) -> (Vec<Tex>, usize) {
+    let mut v = Vec::with_capacity(30); let mut from_disk = 0;
+    for (i, emb) in EMBEDDED.iter().enumerate() {
+        let p = root.join("vanilla").join(format!("chat_stamp{:02}_ID.tex", i));
+        match std::fs::read(&p).ok().and_then(|d| read(&d).ok()) {
+            Some(t) => { v.push(t); from_disk += 1; }
+            None => v.push(read(emb).expect("built-in sticker file")),
+        }
+    }
+    (v, from_disk)
+}
+
+/// The built-in copy of game file `i` (0..30), for checks.
+pub fn embedded(i: usize) -> &'static [u8] { EMBEDDED[i] }
+
 pub fn decode(blocks: &[u8]) -> Vec<u8> {
     let mut rgba = vec![0u8; TW * TH * 4];
     let bw = TW / 4;

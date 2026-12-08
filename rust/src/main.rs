@@ -78,26 +78,25 @@ fn work_area() -> (f32, f32) {
 fn selftest(root: &std::path::Path) -> i32 {
     let mut bad = 0;
     println!("tables ok: {}", bc7::tables_ok());
+    let (game, from_disk) = tex::load_vanilla(root);
+    println!("game files: {} from the vanilla folder, {} built in", from_disk, 30 - from_disk);
     for i in 0..30 {
-        let p = root.join("vanilla").join(format!("chat_stamp{:02}_ID.tex", i));
-        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|d| tex::read(&d)) {
-            Ok(t) => {
-                let mut dirty = vec![false; tex::TH]; for y in 0..tex::CH { dirty[y] = true; }
-                let nb = tex::encode_changed(&t.blocks, &t.rgba, &dirty, 1);
-                let same_rest = nb[22 * 32 * 16..] == t.blocks[22 * 32 * 16..];
-                if !same_rest { bad += 1; }
-                // colour kept under fully transparent pixels? (yes = the game uses plain alpha, so filling it in is safe)
-                let (mut n0, mut lit) = (0, 0);
-                // semi-clear pixels brighter than their alpha = plain (not premultiplied) alpha
-                let (mut semi, mut bright) = (0, 0);
-                for p in t.rgba.chunks_exact(4) {
-                    if p[3] == 0 { n0 += 1; if p[0] as u32 + p[1] as u32 + p[2] as u32 > 24 { lit += 1; } }
-                    else if p[3] < 200 { semi += 1; if p[0].max(p[1]).max(p[2]) as u32 > p[3] as u32 + 24 { bright += 1; } }
-                }
-                println!("set {:2}: ok, untouched blocks kept: {}, clear pixels {} (with colour {}), semi-clear {} (brighter than alpha {})", i + 1, same_rest, n0, lit, semi, bright);
-            }
-            Err(e) => { println!("set {:2}: {}", i + 1, e); bad += 1; }
+        if let Err(e) = tex::read(tex::embedded(i)) { println!("built-in set {:2}: {}", i + 1, e); bad += 1; }
+    }
+    for (i, t) in game.iter().enumerate() {
+        let mut dirty = vec![false; tex::TH]; for y in 0..tex::CH { dirty[y] = true; }
+        let nb = tex::encode_changed(&t.blocks, &t.rgba, &dirty, 1);
+        let same_rest = nb[22 * 32 * 16..] == t.blocks[22 * 32 * 16..];
+        if !same_rest { bad += 1; }
+        // colour kept under fully transparent pixels? (yes = the game uses plain alpha, so filling it in is safe)
+        let (mut n0, mut lit) = (0, 0);
+        // semi-clear pixels brighter than their alpha = plain (not premultiplied) alpha
+        let (mut semi, mut bright) = (0, 0);
+        for p in t.rgba.chunks_exact(4) {
+            if p[3] == 0 { n0 += 1; if p[0] as u32 + p[1] as u32 + p[2] as u32 > 24 { lit += 1; } }
+            else if p[3] < 200 { semi += 1; if p[0].max(p[1]).max(p[2]) as u32 > p[3] as u32 + 24 { bright += 1; } }
         }
+        println!("set {:2}: ok, untouched blocks kept: {}, clear pixels {} (with colour {}), semi-clear {} (brighter than alpha {})", i + 1, same_rest, n0, lit, semi, bright);
     }
     println!("{}", if bad == 0 { "ALL OK" } else { "PROBLEMS" });
     if bad == 0 { 0 } else { 1 }
