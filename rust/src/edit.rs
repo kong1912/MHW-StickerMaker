@@ -6,10 +6,15 @@ use std::path::{Path, PathBuf};
 
 /// pictures are kept at 1024 px at most: still finer than the sticker at the highest zoom, and 4 MB per sticker instead of 64
 const MAX_SIDE: u32 = 1024;
+/// biggest picture the app opens: checked from the file header before anything is decoded
+pub const MAX_IN_SIDE: u32 = 32768;
+pub const MAX_IN_PIXELS: u64 = 100_000_000;
+/// memory the picture decoder may use at most
+const MAX_DECODE_BYTES: u64 = 512 << 20;
 
 pub struct Edit {
     pub pic_file: String,   // inside work\, e.g. pics\1733650000_0.png
-    pub pic_name: String,   // the file name Kong picked
+    pub pic_name: String,   // the file name the user picked
     pub src_w: usize, pub src_h: usize,
     src: std::sync::Arc<Vec<u8>>, // straight RGBA, shared between undo copies
     pub fit: bool,
@@ -31,13 +36,40 @@ impl Clone for Edit {
 static VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn next_ver() -> u64 { VER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
 
+/// refuse pictures that would take too long or too much memory to open
+pub fn check_size(w: u32, h: u32) -> Result<(), String> {
+    if w == 0 || h == 0 { return Err("empty picture".into()); }
+    if w > MAX_IN_SIDE || h > MAX_IN_SIDE || w as u64 * h as u64 > MAX_IN_PIXELS {
+        return Err(format!("this picture is too big ({} x {} px). Pictures up to {} px a side and {} megapixels work; make it smaller first",
+            w, h, MAX_IN_SIDE, MAX_IN_PIXELS / 1_000_000));
+    }
+    Ok(())
+}
+
+fn not_readable(e: image::ImageError) -> String {
+    match e {
+        image::ImageError::Limits(_) => "this picture needs too much memory to open; make it smaller first".into(),
+        image::ImageError::Unsupported(_) => "this kind of picture is not supported (use png, jpg, webp or bmp)".into(),
+        _ => "this file is not a picture this app can read (png, jpg, webp or bmp)".into(),
+    }
+}
+
 pub fn load_picture(p: &Path) -> Result<image::RgbaImage, String> {
     use image::ImageDecoder;
-    let r = image::ImageReader::open(p).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
-    let mut dec = r.into_decoder().map_err(|e| format!("not a picture this app can read ({})", e))?;
+    let open = || -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
+        image::ImageReader::open(p).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())
+    };
+    // size first, from the file header only: a small file can hold a huge picture
+    let (w, h) = open()?.into_dimensions().map_err(not_readable)?;
+    check_size(w, h)?;
+    let mut r = open()?;
+    let mut lim = image::Limits::default();
+    lim.max_image_width = Some(MAX_IN_SIDE); lim.max_image_height = Some(MAX_IN_SIDE); lim.max_alloc = Some(MAX_DECODE_BYTES);
+    r.limits(lim);
+    let mut dec = r.into_decoder().map_err(not_readable)?;
     // phone photos are often stored sideways with a "turn me" note (EXIF); apply it
     let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut dy = image::DynamicImage::from_decoder(dec).map_err(|e| format!("not a picture this app can read ({})", e))?;
+    let mut dy = image::DynamicImage::from_decoder(dec).map_err(not_readable)?;
     dy.apply_orientation(turn);
     let mut im = dy.to_rgba8();
     if im.width() == 0 || im.height() == 0 { return Err("empty picture".into()); }
@@ -57,7 +89,7 @@ impl Edit {
         e.reset_view(); e
     }
 
-    /// copy the picture into the app's work folder (shrunk to 2048 px at most) so the work survives closing the app
+    /// copy the picture into the app's work folder (shrunk to 1024 px at most) so the work survives closing the app
     pub fn import(root: &Path, p: &Path) -> Result<Edit, String> {
         let im = load_picture(p)?;
         let dir = root.join("work").join("pics");
@@ -99,14 +131,17 @@ impl Edit {
     }
 
     fn sample(&self, x: f32, y: f32) -> [f32; 4] {
-        // bilinear on premultiplied pixels; outside the picture = transparent
+        // bilinear on premultiplied pixels. A point outside the picture is transparent; a point inside it only uses
+        // pixels of the picture (clamped at the border), so the picture's own edges do not fade.
+        let mut o = [0f32; 4];
+        if !(x >= 0.0 && y >= 0.0 && x < self.src_w as f32 && y < self.src_h as f32) { return o; }
         let (fx, fy) = (x - 0.5, y - 0.5);
         let (x0, y0) = (fx.floor(), fy.floor());
         let (tx, ty) = (fx - x0, fy - y0);
-        let mut o = [0f32; 4];
+        let (mx, my) = (self.src_w as i64 - 1, self.src_h as i64 - 1);
         for (dx, dy, w) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
-            let (xi, yi) = (x0 as i64 + dx, y0 as i64 + dy);
-            if w == 0.0 || xi < 0 || yi < 0 || xi >= self.src_w as i64 || yi >= self.src_h as i64 { continue; }
+            if w == 0.0 { continue; }
+            let (xi, yi) = ((x0 as i64 + dx).clamp(0, mx), (y0 as i64 + dy).clamp(0, my));
             let p = &self.src[(yi as usize * self.src_w + xi as usize) * 4..][..4];
             let a = p[3] as f32 * w;   // premultiply while sampling
             o[0] += p[0] as f32 * a / 255.0; o[1] += p[1] as f32 * a / 255.0; o[2] += p[2] as f32 * a / 255.0; o[3] += a;
@@ -189,11 +224,33 @@ pub fn paste(rgba: &mut [u8], cell_px: &[u8], cell: usize) {
 
 // ------------------------------------------------------------------ saved work (work\state.json)
 
-pub struct State { pub mod_name: String, pub edits: Vec<((usize, usize), Edit)>, pub missing: usize }
+/// a saved sticker whose picture could not be read: kept as it was and written back on every save
+#[derive(Clone)]
+pub struct Missing { pub entry: Value, pub pic_name: String, pub pic_file: String }
+
+pub struct State {
+    pub mod_name: String,
+    pub edits: Vec<((usize, usize), Edit)>,
+    pub missing: BTreeMap<(usize, usize), Missing>,
+    /// the saved work file could not be read; it was kept under this name
+    pub bad_copy: Option<String>,
+}
 
 pub fn load_state(root: &Path) -> State {
-    let mut st = State { mod_name: "My Chat Stickers".into(), edits: vec![], missing: 0 };
-    let v: Value = match std::fs::read(root.join("work").join("state.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()) { Some(v) => v, None => return st };
+    let mut st = State { mod_name: "My Chat Stickers".into(), edits: vec![], missing: BTreeMap::new(), bad_copy: None };
+    let sp = root.join("work").join("state.json");
+    let Ok(data) = std::fs::read(&sp) else { return st };
+    let v: Value = match serde_json::from_slice(&data) {
+        Ok(v) => v,
+        Err(_) => {
+            // never overwrite work we could not read: move it aside and start empty
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let name = format!("state.json.bad-{}", stamp);
+            if std::fs::rename(&sp, root.join("work").join(&name)).is_ok() { st.bad_copy = Some(name); }
+            else { st.bad_copy = Some("(could not be moved aside)".into()); }
+            return st;
+        }
+    };
     if let Some(n) = v["mod_name"].as_str() { st.mod_name = n.to_string(); }
     let list = v["edits"].as_array().cloned().unwrap_or_default();
     // the pictures are read side by side; a picture that cannot be read is counted and left out
@@ -201,7 +258,11 @@ pub fn load_state(root: &Path) -> State {
         let (fi, ci) = (e["file"].as_u64().unwrap_or(99) as usize, e["cell"].as_u64().unwrap_or(99) as usize);
         let pf = e["pic"].as_str().unwrap_or("").to_string();
         if fi >= 30 || ci >= tex::CELLS || pf.is_empty() { return None; }
-        let im = match load_picture(&root.join("work").join(&pf)) { Ok(i) => i, Err(_) => return Some(Err(())) };
+        let missing = || Some(Err(((fi, ci), Missing { entry: e.clone(), pic_name: e["name"].as_str().unwrap_or("").to_string(), pic_file: pf.clone() })));
+        // only pictures inside the work folder are read
+        let safe = Path::new(&pf).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !safe { return missing(); }
+        let im = match load_picture(&root.join("work").join(&pf)) { Ok(i) => i, Err(_) => return missing() };
         // framing was saved for the picture at its saved size; a picture shrunk on load gets its centre scaled the same way
         let saved_w = image::image_dimensions(root.join("work").join(&pf)).map(|d| d.0).unwrap_or(im.width());
         let k = im.width() as f64 / saved_w.max(1) as f64;
@@ -212,7 +273,9 @@ pub fn load_state(root: &Path) -> State {
         ed.touch();
         Some(Ok(((fi, ci), ed)))
     });
-    for r in loaded.into_iter().flatten() { match r { Ok(x) => st.edits.push(x), Err(()) => st.missing += 1 } }
+    for r in loaded.into_iter().flatten() {
+        match r { Ok(x) => st.edits.push(x), Err((k, m)) => { st.missing.insert(k, m); } }
+    }
     st
 }
 
@@ -234,15 +297,31 @@ pub fn clean_unused_pictures(root: &Path) -> usize {
     n
 }
 
-pub fn save_state(root: &Path, edits: &BTreeMap<(usize, usize), Edit>, mod_name: &str) -> Result<(), String> {
+pub fn save_state(root: &Path, edits: &BTreeMap<(usize, usize), Edit>, missing: &BTreeMap<(usize, usize), Missing>, mod_name: &str) -> Result<(), String> {
     let dir = root.join("work");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let list: Vec<Value> = edits.iter().map(|((fi, ci), e)| json!({"file": fi, "cell": ci, "pic": e.pic_file, "name": e.pic_name, "fit": e.fit, "zoom": e.zoom, "cx": e.cx, "cy": e.cy})).collect();
+    let mut list: Vec<Value> = edits.iter().map(|((fi, ci), e)| json!({"file": fi, "cell": ci, "pic": e.pic_file, "name": e.pic_name, "fit": e.fit, "zoom": e.zoom, "cx": e.cx, "cy": e.cy})).collect();
+    // stickers whose picture is missing are written back unchanged (unless a new picture took their place)
+    list.extend(missing.iter().filter(|(k, _)| !edits.contains_key(k)).map(|(_, m)| m.entry.clone()));
     let v = json!({"mod_name": mod_name, "edits": list});
     let tmp = dir.join("state.json.part");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, dir.join("state.json")).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// keeps other copies of the app away from the same work folder while this one runs (released by Windows when the app ends,
+/// also after a crash)
+pub struct WorkLock { _file: std::fs::File }
+
+pub fn lock_work(root: &Path) -> Result<WorkLock, String> {
+    let dir = root.join("work");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    { use std::os::windows::fs::OpenOptionsExt; o.share_mode(0); }
+    o.open(dir.join(".lock")).map(|f| WorkLock { _file: f }).map_err(|e| e.to_string())
 }
 
 pub fn clean_name(s: &str) -> String {

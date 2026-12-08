@@ -51,6 +51,7 @@ fn main() {
     let min = [960f32.min(size[0]), 620f32.min(size[1])];
     let help = a.iter().any(|x| x == "--help-window");
     let keys = get("--keys");
+    let drop = get("--drop");
     let opts = eframe::NativeOptions {
         viewport: vp.with_title("MHW Chat Sticker Maker").with_inner_size(size).with_min_inner_size(min)
             .with_icon(std::sync::Arc::new(eframe::egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() })),
@@ -61,6 +62,7 @@ fn main() {
         if let Some((f, c)) = sel { gui::set_shot_selection(&mut app, f, c); }
         if help { gui::set_shot_help(&mut app); }
         if let Some(k) = &keys { gui::set_shot_keys(&mut app, k); }
+        if let Some(d) = &drop { gui::set_shot_drop(&mut app, d); }
         Ok(Box::new(app))
     }));
 }

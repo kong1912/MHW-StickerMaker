@@ -1723,7 +1723,6 @@ dependencies = [
  "eframe",
  "image",
  "miniz_oxide 0.8.9",
- "serde",
  "serde_json",
 ]
 

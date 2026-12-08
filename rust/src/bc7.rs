@@ -342,7 +342,7 @@ fn part_cost(src: &[[u8; 4]; 16], ns: usize, part: usize, nc: usize) -> f32 {
 pub fn encode_block(src: &[[u8; 4]; 16], quality: u32) -> [u8; 16] {
     let opaque = src.iter().all(|p| p[3] == 255);
     let mut best: ([u8; 16], f32) = ([0; 16], f32::MAX);
-    let mut consider = |b: [u8; 16], best: &mut ([u8; 16], f32)| {
+    let consider = |b: [u8; 16], best: &mut ([u8; 16], f32)| {
         let e = block_error(src, &decode_block(&b));
         if e < best.1 { *best = (b, e); }
     };
@@ -350,7 +350,7 @@ pub fn encode_block(src: &[[u8; 4]; 16], quality: u32) -> [u8; 16] {
     if best.1 < 1.0 { return best.0; }
     consider(try_mode5(src), &mut best);
     let top_n = if quality == 0 { 2 } else { 6 };
-    let mut rank = |nc: usize| -> Vec<usize> {
+    let rank = |nc: usize| -> Vec<usize> {
         let mut v: Vec<(usize, f32)> = (0..64).map(|p| (p, part_cost(src, 2, p, nc))).collect();
         v.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         v.into_iter().take(top_n).map(|x| x.0).collect()

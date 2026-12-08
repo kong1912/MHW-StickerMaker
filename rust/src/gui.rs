@@ -13,6 +13,7 @@ const PANEL: Color32 = Color32::from_rgb(0xF4, 0xF8, 0xFB);
 const GREEN: Color32 = Color32::from_rgb(0x22, 0xB5, 0x73);
 const RED: Color32 = Color32::from_rgb(0xC0, 0x39, 0x2B);
 const SLATE: Color32 = Color32::from_rgb(0x3A, 0x41, 0x4B);
+const ORANGE: Color32 = Color32::from_rgb(0xD9, 0x6C, 0x06);
 
 fn f(sz: f32) -> FontId { FontId::new(sz, FontFamily::Proportional) }
 fn fb(sz: f32) -> FontId { FontId::new(sz, FontFamily::Name("bold".into())) }
@@ -30,6 +31,14 @@ fn btn(ui: &mut egui::Ui, text: &str, strong: bool, on: bool, enabled: bool) -> 
 }
 
 enum Act { Open(Option<(usize, usize)>), Revert((usize, usize)), Undo, Redo }
+
+/// pictures being opened on a worker thread (big photos take a while; the window stays usable)
+struct Loading {
+    rx: std::sync::mpsc::Receiver<Vec<(PathBuf, Result<Edit, String>)>>,
+    done: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    total: usize,
+    start: (usize, usize),
+}
 
 pub struct App {
     root: PathBuf,
@@ -53,6 +62,10 @@ pub struct App {
     shot_zip: bool,
     scroll_sel: u32,
     shot_keys: Vec<(Key, egui::Modifiers)>,
+    shot_drop: Vec<PathBuf>,
+    missing: BTreeMap<(usize, usize), Missing>,   // saved stickers whose picture is gone: kept and saved back
+    loading: Option<Loading>,
+    work_lock: Option<WorkLock>,                  // None = another copy of the app has this work folder open
 }
 
 impl App {
@@ -69,16 +82,40 @@ impl App {
         let game_tex = game.iter().enumerate().map(|(i, t)| {
             cc.egui_ctx.load_texture(format!("game{}", i), egui::ColorImage::from_rgba_unmultiplied([tex::TW, tex::TH], &t.rgba), TextureOptions::LINEAR)
         }).collect();
-        clean_unused_pictures(&root);
-        let st = load_state(&root);
-        let mut edits = BTreeMap::new();
-        for (k, e) in st.edits { edits.insert(k, e); }
-        let status = if st.missing > 0 { (format!("{} saved from last time could not be found in the work folder and were left out.", plural(st.missing, "picture", "pictures")), true) } else { (String::new(), false) };
-        App {
-            root, game, game_tex, edits, edit_tex: BTreeMap::new(), pic_tex: HashMap::new(), sel: (0, 0), mod_name: st.mod_name,
-            status, last_zip: None, save_due: false, last_save: 0.0, undo: vec![], redo: vec![], last_ck: None, show_help: false, checker: None,
-            shot: shot.map(|p| (p, 0, false)), shot_zip, scroll_sel: 3, shot_keys: vec![],
+        let mut app = App {
+            root, game, game_tex, edits: BTreeMap::new(), edit_tex: BTreeMap::new(), pic_tex: HashMap::new(), sel: (0, 0), mod_name: "My Chat Stickers".into(),
+            status: (String::new(), false), last_zip: None, save_due: false, last_save: 0.0, undo: vec![], redo: vec![], last_ck: None, show_help: false, checker: None,
+            shot: shot.map(|p| (p, 0, false)), shot_zip, scroll_sel: 3, shot_keys: vec![], shot_drop: vec![], missing: BTreeMap::new(), loading: None, work_lock: None,
+        };
+        app.open_work();
+        app
+    }
+
+    /// take the work folder (only one copy of the app may use it) and load the saved work
+    fn open_work(&mut self) {
+        match lock_work(&self.root) {
+            Ok(l) => self.work_lock = Some(l),
+            Err(_) => return,
         }
+        clean_unused_pictures(&self.root);
+        let st = load_state(&self.root);
+        self.mod_name = st.mod_name;
+        self.edits = st.edits.into_iter().collect();
+        self.missing = st.missing;
+        let mut msg = vec![];
+        if let Some(b) = &st.bad_copy {
+            msg.push(format!("Your saved work could not be read, so the app started empty. The old file was kept as work\\{}.", b));
+        }
+        if !self.missing.is_empty() {
+            msg.push(format!("{} from last time could not be found in the work folder. They are kept (orange \"!\" on the sticker): put the files back and restart, or pick new pictures.",
+                plural(self.missing.len(), "picture", "pictures")));
+        }
+        self.status = (msg.join(" "), !msg.is_empty());
+    }
+
+    fn save_work(&self) -> Result<(), String> {
+        if self.work_lock.is_none() { return Ok(()); }
+        save_state(&self.root, &self.edits, &self.missing, &self.mod_name)
     }
 
     fn cell_name(f: usize, c: usize) -> String { format!("Set {} · sticker {}", f + 1, c + 1) }
@@ -98,14 +135,45 @@ impl App {
         if let Some(next) = self.redo.pop() { self.undo.push(std::mem::replace(&mut self.edits, next)); self.save_due = true; self.last_ck = None; self.status = ("Redone.".into(), false); }
     }
 
-    fn put_pictures(&mut self, paths: Vec<PathBuf>, now: f64) {
+    /// open the pictures on a worker thread; `place_pictures` puts them on the stickers when all are read
+    fn put_pictures(&mut self, paths: Vec<PathBuf>) {
+        if self.loading.is_some() { self.status = ("Still opening the last pictures - try again when that is done.".into(), true); return; }
+        let free = (30 - self.sel.0) * tex::CELLS - self.sel.1;
+        let total = paths.len().min(free);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (root, d2) = (self.root.clone(), done.clone());
+        std::thread::spawn(move || {
+            let mut out = vec![];
+            for (i, p) in paths.into_iter().enumerate() {
+                // pictures past Set 30 are not opened at all
+                let r = if i < total { Edit::import(&root, &p) } else { Err(String::new()) };
+                out.push((p, r));
+                d2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let _ = tx.send(out);
+        });
+        self.loading = Some(Loading { rx, done, total, start: self.sel });
+    }
+
+    fn poll_loading(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(l) = &self.loading else { return };
+        match l.rx.try_recv() {
+            Ok(res) => { let start = l.start; self.loading = None; self.place_pictures(start, res, now); }
+            Err(std::sync::mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.loading = None; self.status = ("Opening the pictures failed unexpectedly.".into(), true); }
+        }
+    }
+
+    fn place_pictures(&mut self, start: (usize, usize), res: Vec<(PathBuf, Result<Edit, String>)>, now: f64) {
         // first picture goes on the picked sticker, more pictures on the next stickers in order
         self.checkpoint("", now);
-        let (mut fi, mut ci) = self.sel; let (mut n, mut replaced, mut skipped) = (0, 0, 0); let mut bad = vec![]; let mut full = false;
-        for p in paths {
+        let (mut fi, mut ci) = start; let (mut n, mut replaced, mut skipped) = (0, 0, 0); let mut bad = vec![]; let mut full = fi >= 30;
+        for (p, r) in res {
             if full { skipped += 1; continue; }
-            match Edit::import(&self.root, &p) {
+            match r {
                 Ok(e) => {
+                    self.missing.remove(&(fi, ci));
                     if self.edits.insert((fi, ci), e).is_some() { replaced += 1; }
                     n += 1;
                     ci += 1; if ci == tex::CELLS { ci = 0; fi += 1; }
@@ -115,10 +183,11 @@ impl App {
             }
         }
         if n == 0 { self.undo.pop(); } else { self.save_due = true; }
-        let mut msg = format!("{} added.", plural(n, "picture", "pictures"));
+        let mut msg = if n == 0 && !bad.is_empty() { String::new() } else { format!("{} added.", plural(n, "picture", "pictures")) };
         if replaced > 0 { msg += &format!(" {} replaced a sticker you had made (Undo brings it back).", plural(replaced, "picture", "pictures")); }
         if skipped > 0 { msg += &format!(" {} left out: no stickers left after Set 30.", plural(skipped, "picture", "pictures")); }
         if !bad.is_empty() { msg += &format!(" Could not open {}", bad.join("; ")); }
+        let msg = msg.trim().to_string();
         self.status = (msg, !bad.is_empty() || skipped > 0);
     }
 
@@ -250,15 +319,18 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.save_due { let _ = save_state(&self.root, &self.edits, &self.mod_name); }
+        if self.save_due { let _ = self.save_work(); }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
+        self.shot_step(ctx);
+        if self.work_lock.is_none() { self.locked_screen(ctx); return; }
         let mut acts: Vec<Act> = vec![];
         // ---- dropped files
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        if !dropped.is_empty() { self.put_pictures(dropped, now); }
+        if !dropped.is_empty() { self.put_pictures(dropped); }
+        self.poll_loading(ctx, now);
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         self.keys(ctx, now);
         // forget previews of stickers that are gone
@@ -297,6 +369,13 @@ impl eframe::App for App {
                 ui.label(egui::RichText::new(format!("{} changed  →  out\\{}.zip", plural(n, "sticker", "stickers"), clean_name(&self.mod_name))).font(f(13.0)).color(SUB));
             });
             let (t, err) = &self.status;
+            let (t, err) = match &self.loading {
+                Some(l) => {
+                    let n = (l.done.load(std::sync::atomic::Ordering::Relaxed) + 1).min(l.total).max(1);
+                    (format!("Opening {} {}/{}...", if l.total == 1 { "picture" } else { "pictures" }, n, l.total.max(1)), &false)
+                }
+                None => (t.clone(), err),
+            };
             let msg = if t.is_empty() { "The zip goes into the app's \"out\" folder. Nothing is copied into the game or your mod manager.".to_string() } else { t.clone() };
             ui.add(egui::Label::new(egui::RichText::new(msg).font(f(13.0)).color(if *err { RED } else { SUB })).truncate());
         });
@@ -327,19 +406,30 @@ impl eframe::App for App {
                                 p.image(self.game_tex[fi].id(), r, Self::game_uv(ci), Color32::WHITE);
                             }
                             let selected = self.sel == (fi, ci);
-                            if selected { p.rect_stroke(r.expand(2.0), Rounding::same(4.0), Stroke::new(3.0, SKY)); }
-                            else if resp.hovered() { p.rect_stroke(r.expand(1.0), Rounding::same(3.0), Stroke::new(2.0, Color32::from_rgb(0x9C, 0xD8, 0xF7))); }
+                            if selected { p.rect_stroke(r.expand(2.0), Rounding::same(4.0), Stroke::new(3.0_f32, SKY)); }
+                            else if resp.hovered() { p.rect_stroke(r.expand(1.0), Rounding::same(3.0), Stroke::new(2.0_f32, Color32::from_rgb(0x9C, 0xD8, 0xF7))); }
                             if edited {
                                 let c = pos2(r.right() - 9.0, r.top() + 9.0);
-                                p.circle_filled(c, 7.0, GREEN); p.circle_stroke(c, 7.0, Stroke::new(1.5, Color32::WHITE));
+                                p.circle_filled(c, 7.0, GREEN); p.circle_stroke(c, 7.0, Stroke::new(1.5_f32, Color32::WHITE));
+                            } else if self.missing.contains_key(&(fi, ci)) {
+                                let c = pos2(r.right() - 9.0, r.top() + 9.0);
+                                p.circle_filled(c, 8.0, ORANGE); p.circle_stroke(c, 8.0, Stroke::new(1.5_f32, Color32::WHITE));
+                                p.text(c, Align2::CENTER_CENTER, "!", fb(13.0), Color32::WHITE);
                             }
                             if self.scroll_sel > 0 && self.sel == (fi, ci) { ui.scroll_to_rect(r, Some(egui::Align::Center)); }
                             if resp.clicked() { self.sel = (fi, ci); }
                             if resp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
-                            let tip = match self.edits.get(&(fi, ci)) { Some(e) => format!("{}\nyour picture: {}\nright-click for more", Self::cell_name(fi, ci), e.pic_name), None => format!("{}\ngame's sticker\nright-click for more", Self::cell_name(fi, ci)) };
+                            let missing = self.missing.get(&(fi, ci));
+                            let tip = match (self.edits.get(&(fi, ci)), missing) {
+                                (Some(e), _) => format!("{}\nyour picture: {}\nright-click for more", Self::cell_name(fi, ci), e.pic_name),
+                                (None, Some(m)) => format!("{}\nyour picture {} is missing (work\\{})\nright-click for more", Self::cell_name(fi, ci), m.pic_name, m.pic_file.replace('/', "\\")),
+                                _ => format!("{}\ngame's sticker\nright-click for more", Self::cell_name(fi, ci)),
+                            };
+                            let has_missing = missing.is_some();
                             resp.context_menu(|ui| {
                                 if ui.button("Open picture for this sticker...").clicked() { acts.push(Act::Open(Some((fi, ci)))); ui.close_menu(); }
                                 if edited && ui.button("Use the game's sticker").clicked() { acts.push(Act::Revert((fi, ci))); ui.close_menu(); }
+                                if !edited && has_missing && ui.button("Forget the missing picture").clicked() { acts.push(Act::Revert((fi, ci))); ui.close_menu(); }
                             });
                             resp.on_hover_text(tip);
                         }
@@ -357,7 +447,11 @@ impl eframe::App for App {
 
         for a in acts {
             match a {
-                Act::Open(k) => { if let Some(k) = k { self.sel = k; } let ps = open_dialog(); if !ps.is_empty() { self.put_pictures(ps, now); } }
+                Act::Open(k) => { if let Some(k) = k { self.sel = k; } let ps = open_dialog(); if !ps.is_empty() { self.put_pictures(ps); } }
+                Act::Revert(k) if !self.edits.contains_key(&k) && self.missing.remove(&k).is_some() => {
+                    self.save_due = true;
+                    self.status = (format!("{} no longer waits for its missing picture.", Self::cell_name(k.0, k.1)), false);
+                }
                 Act::Revert(k) => { if self.edits.contains_key(&k) { self.checkpoint("", now); self.edits.remove(&k); self.save_due = true;
                     self.status = (format!("{} is back to the game's own sticker (Undo brings your picture back).", Self::cell_name(k.0, k.1)), false); } }
                 Act::Undo => self.undo(),
@@ -376,12 +470,33 @@ impl eframe::App for App {
         if self.save_due && !ctx.input(|i| i.pointer.any_down()) {
             if now - self.last_save >= 0.5 {
                 self.save_due = false; self.last_save = now;
-                if let Err(e) = save_state(&self.root, &self.edits, &self.mod_name) { self.status = (format!("Could not save your work: {}", e), true); }
+                if let Err(e) = self.save_work() { self.status = (format!("Could not save your work: {}", e), true); }
             } else { ctx.request_repaint_after(std::time::Duration::from_millis(300)); }
         }
 
-        // ---- picture for review (--shot): wait, optionally make the zip, save the window picture, close
+    }
+}
+
+impl App {
+    /// shown when another copy of the app already has this work folder open
+    fn locked_screen(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE).inner_margin(egui::Margin::same(40.0))).show(ctx, |ui| {
+            ui.label(egui::RichText::new("The Sticker Maker is already open").font(fb(22.0)).color(INK));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(format!("Another window of the app is using this work folder:\n{}\n\nOnly one window may use it at a time, so no work gets lost. Close the other window, then press Try again.",
+                self.root.join("work").display())).font(f(14.0)).color(INK));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if btn(ui, "  Try again  ", true, false, true).clicked() { self.open_work(); }
+                if btn(ui, "Close", false, false, true).clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+            });
+        });
+    }
+
+    /// picture for review (--shot): wait, optionally drop pictures or make the zip, save the window picture, close
+    fn shot_step(&mut self, ctx: &egui::Context) {
         if let Some((file, frames, asked)) = self.shot.clone() {
+            if frames == 3 && !self.shot_drop.is_empty() { let d = std::mem::take(&mut self.shot_drop); self.put_pictures(d); }
             if self.shot_zip && frames == 5 { self.make_zip(); }
             if !asked && frames > 15 { ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot); self.shot = Some((file.clone(), frames + 1, true)); }
             else { self.shot = Some((file.clone(), frames + 1, asked)); }
@@ -409,6 +524,10 @@ impl App {
             if btn(ui, "Redo", false, false, !self.redo.is_empty()).on_hover_text("Ctrl+Y").clicked() { acts.push(Act::Redo); }
             if has { ui.add_space(8.0); if btn(ui, "Use the game's sticker", false, false, true).on_hover_text("Take your picture off this sticker").clicked() { acts.push(Act::Revert(k)); } }
         });
+        if let (false, Some(m)) = (has, self.missing.get(&k)) {
+            ui.label(egui::RichText::new(format!("Your picture \"{}\" for this sticker is missing (work\\{}). It stays in your saved work: put the file back and restart the app, or open a new picture.",
+                m.pic_name, m.pic_file.replace('/', "\\"))).font(f(13.0)).color(ORANGE));
+        }
         if fi >= 27 { ui.label(egui::RichText::new("This set is blank in the game files, so it may not show up in the game.").font(f(13.0)).color(SUB)); }
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -476,13 +595,13 @@ impl App {
             }
             let pc = p.clone(); self.draw_checker(&pc, ctx, er);
             if let Some((t, _)) = self.textures_for(ctx, k, false) { p.image(t.id(), er, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
-            p.rect_stroke(er.expand(1.0), Rounding::ZERO, Stroke::new(2.0, Color32::WHITE));
+            p.rect_stroke(er.expand(1.0), Rounding::ZERO, Stroke::new(2.0_f32, Color32::WHITE));
             p.text(pos2(canvas.right() - 8.0, canvas.bottom() - 6.0), Align2::RIGHT_BOTTOM, "faded = cut off", f(11.5), Color32::from_gray(200));
         } else {
             cp.rect_filled(canvas, Rounding::same(6.0), Color32::from_rgb(0xEE, 0xF3, 0xF7));
             p.image(self.game_tex[fi].id(), er, Self::game_uv(ci), Color32::WHITE);
             p.rect_filled(er, Rounding::ZERO, Color32::from_rgba_unmultiplied(255, 255, 255, 185));
-            p.rect_stroke(er, Rounding::ZERO, Stroke::new(1.5, Color32::from_rgb(0x9C, 0xD8, 0xF7)));
+            p.rect_stroke(er, Rounding::ZERO, Stroke::new(1.5_f32, Color32::from_rgb(0x9C, 0xD8, 0xF7)));
             p.text(er.center(), Align2::CENTER_CENTER, "Drop a picture here\n(or press Open picture...)", fb(18.0), SKY_DEEP);
             if resp.clicked() { acts.push(Act::Open(None)); }
             if resp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -492,7 +611,7 @@ impl App {
             let zr = Rect::from_min_size(pos2(canvas.left(), zoom_y), vec2(canvas.width(), 24.0));
             let mut z = z0.ln();
             let mut changed = false; let mut started = false;
-            ui.allocate_ui_at_rect(zr, |ui| { ui.horizontal(|ui| {
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(zr), |ui| { ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Zoom").font(f(13.5)).color(SUB));
                 let s = ui.add(egui::Slider::new(&mut z, (0.2f32).ln()..=(8.0f32).ln()).show_value(false));
                 changed = s.changed(); started = s.drag_started() || (s.clicked() && changed);
@@ -536,6 +655,7 @@ pub fn set_shot_keys(app: &mut App, list: &str) {
     }
 }
 pub fn set_shot_help(app: &mut App) { app.show_help = true; }
+pub fn set_shot_drop(app: &mut App, files: &str) { app.shot_drop = files.split('|').map(PathBuf::from).collect(); }
 
 pub fn show_in_explorer(p: &Path) {
     use std::os::windows::process::CommandExt;
