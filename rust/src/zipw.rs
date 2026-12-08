@@ -98,3 +98,57 @@ pub fn write_zip(path: &std::path::Path, files: &[(String, Vec<u8>)]) -> Result<
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crc32_test_vector() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn zip_reads_back() {
+        let dir = std::env::temp_dir().join(format!("sm_test_zip_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zp = dir.join("t.zip");
+        let files = vec![
+            (
+                "nativePC/a.tex".to_string(),
+                (0..5000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>(),
+            ),
+            ("nativePC/b.tex".to_string(), vec![7u8; 3000]),
+        ];
+        write_zip(&zp, &files).unwrap();
+        let z = std::fs::read(&zp).unwrap();
+        let (u16_at, u32_at) = (
+            |o: usize| u16::from_le_bytes([z[o], z[o + 1]]) as usize,
+            |o: usize| u32::from_le_bytes(z[o..o + 4].try_into().unwrap()) as usize,
+        );
+        // walk the local headers
+        let mut o = 0;
+        for (name, data) in &files {
+            assert_eq!(u32_at(o), 0x04034b50);
+            assert_eq!(u16_at(o + 8), 8); // deflate
+            let (csize, usize_, nl) = (u32_at(o + 18), u32_at(o + 22), u16_at(o + 26));
+            assert_eq!(&z[o + 30..o + 30 + nl], name.as_bytes());
+            assert_eq!(usize_, data.len());
+            let body = &z[o + 30 + nl..o + 30 + nl + csize];
+            assert_eq!(&miniz_oxide::inflate::decompress_to_vec(body).unwrap(), data);
+            assert_eq!(u32_at(o + 14) as u32, crc32(data));
+            o += 30 + nl + csize;
+        }
+        // end record: 2 entries, central directory right after the data
+        let e = z.len() - 22;
+        assert_eq!(u32_at(e), 0x06054b50);
+        assert_eq!(u16_at(e + 10), 2);
+        assert_eq!(u32_at(e + 16), o);
+        // same input, same bytes (the date is fixed on purpose)
+        write_zip(&zp, &files).unwrap();
+        assert_eq!(std::fs::read(&zp).unwrap(), z);
+        assert!(!dir.join("t.zip.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

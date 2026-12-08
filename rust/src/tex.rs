@@ -31,10 +31,11 @@ pub fn read(d: &[u8]) -> Result<Tex, String> {
         ));
     }
     let n = (TW / 4) * (TH / 4) * 16;
-    if d.len() < off + n {
-        return Err("tex file too short".into());
-    }
-    let blocks = d[off..off + n].to_vec();
+    let end = off
+        .checked_add(n)
+        .filter(|&e| e <= d.len())
+        .ok_or("tex file too short")?;
+    let blocks = d[off..end].to_vec();
     let rgba = decode(&blocks);
     Ok(Tex {
         header: d[..off].to_vec(),
@@ -144,4 +145,97 @@ pub fn write(header: &[u8], blocks: &[u8]) -> Vec<u8> {
     let mut v = header.to_vec();
     v.extend_from_slice(blocks);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a sticker file made in the test (no game bytes): header + blocks of a synthetic picture
+    pub fn synthetic(seed: u8) -> Vec<u8> {
+        let mut h = vec![0u8; HDR];
+        h[0..4].copy_from_slice(b"TEX\0");
+        h[0x18..0x1C].copy_from_slice(&(TW as u32).to_le_bytes());
+        h[0x1C..0x20].copy_from_slice(&(TH as u32).to_le_bytes());
+        h[0x24..0x28].copy_from_slice(&31u32.to_le_bytes());
+        h[0xB8..0xC0].copy_from_slice(&(HDR as u64).to_le_bytes());
+        let mut rgba = vec![0u8; TW * TH * 4];
+        for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (i % TW, i / TW);
+            p.copy_from_slice(&[(x * 2) as u8, (y / 2) as u8, seed, if x < 120 { 255 } else { 0 }]);
+        }
+        let blocks = encode_changed(&vec![0u8; (TW / 4) * (TH / 4) * 16], &rgba, &vec![true; TH], 1);
+        write(&h, &blocks)
+    }
+
+    #[test]
+    fn read_write_round_trip() {
+        let d = synthetic(7);
+        assert_eq!(d.len(), 65_728);
+        let t = read(&d).unwrap();
+        assert_eq!(t.header.len(), HDR);
+        assert_eq!(write(&t.header, &t.blocks), d);
+        assert_eq!(t.rgba.len(), TW * TH * 4);
+        // the picture came through the codec close to what went in
+        assert!((t.rgba[(10 * TW + 20) * 4] as i32 - 40).abs() <= 4);
+    }
+
+    #[test]
+    fn malformed_files_give_errors_not_panics() {
+        let good = synthetic(1);
+        assert!(read(&[]).is_err());
+        assert!(read(&good[..100]).is_err());
+        assert!(read(&good[..good.len() - 1]).is_err());
+        let mut bad = good.clone();
+        bad[0] = b'X';
+        assert!(read(&bad).is_err());
+        let mut bad = good.clone();
+        bad[0x24] = 7;
+        assert!(read(&bad).is_err());
+        let mut bad = good.clone();
+        bad[0x18] = 64;
+        assert!(read(&bad).is_err());
+        for off in [0u64, 0x10, u64::MAX, u64::MAX - 10, 1 << 40] {
+            let mut bad = good.clone();
+            bad[0xB8..0xC0].copy_from_slice(&off.to_le_bytes());
+            assert!(read(&bad).is_err(), "offset {:#x}", off);
+        }
+    }
+
+    #[test]
+    fn only_changed_rows_are_re_encoded() {
+        let t = read(&synthetic(3)).unwrap();
+        let mut rgba = t.rgba.clone();
+        let mut dirty = vec![false; TH];
+        for y in CH..2 * CH {
+            dirty[y] = true;
+            for x in 0..CW {
+                rgba[(y * TW + x) * 4] = 255;
+            }
+        }
+        let nb = encode_changed(&t.blocks, &rgba, &dirty, 1);
+        let row = (TW / 4) * 16; // bytes per row of blocks
+        assert_eq!(nb[..(CH / 4) * row], t.blocks[..(CH / 4) * row]);
+        assert_eq!(nb[(2 * CH / 4 + 1) * row..], t.blocks[(2 * CH / 4 + 1) * row..]);
+        assert_ne!(nb, t.blocks);
+    }
+
+    #[test]
+    fn built_in_files_load_and_disk_files_win_when_valid() {
+        let dir = std::env::temp_dir().join(format!("sm_test_vanilla_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (v, n) = load_vanilla(&dir);
+        assert_eq!((v.len(), n), (30, 0));
+        for i in 0..30 {
+            assert!(read(embedded(i)).is_ok());
+        }
+        std::fs::create_dir_all(dir.join("vanilla")).unwrap();
+        std::fs::write(dir.join("vanilla").join("chat_stamp00_ID.tex"), synthetic(9)).unwrap();
+        std::fs::write(dir.join("vanilla").join("chat_stamp01_ID.tex"), b"broken").unwrap();
+        let (v, n) = load_vanilla(&dir);
+        assert_eq!(n, 1);
+        assert_eq!(v[0].blocks, read(&synthetic(9)).unwrap().blocks);
+        assert_eq!(v[1].blocks, read(embedded(1)).unwrap().blocks);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

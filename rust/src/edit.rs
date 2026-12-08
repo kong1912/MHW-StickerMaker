@@ -686,3 +686,228 @@ fn preview_sheet(pairs: &[(Vec<u8>, Vec<u8>)]) -> image::RgbaImage {
     }
     im
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sm_test_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn solid(w: u32, h: u32, c: [u8; 4]) -> image::RgbaImage {
+        image::RgbaImage::from_pixel(w, h, image::Rgba(c))
+    }
+
+    #[test]
+    fn clean_name_cases() {
+        assert_eq!(clean_name(r"..\..\x"), "....x");
+        assert_eq!(clean_name("CON"), "CON");
+        assert_eq!(clean_name("a/b"), "ab");
+        assert_eq!(clean_name("name..."), "name");
+        assert_eq!(clean_name(""), "My Chat Stickers");
+        assert_eq!(clean_name("  <>:|?*  "), "My Chat Stickers");
+        assert_eq!(clean_name("tab\there"), "tabhere");
+        let long = "x".repeat(300);
+        assert_eq!(clean_name(&long), long);
+        for bad in ['<', '>', ':', '"', '/', '\\', '|', '?', '*'] {
+            assert!(!clean_name(&format!("a{}b", bad)).contains(bad));
+        }
+    }
+
+    #[test]
+    fn bleed_keeps_alpha_and_fills_colour() {
+        let mut px = vec![0u8; CW * CH * 4];
+        // one opaque red pixel in the middle, everything else clear
+        let mid = (CH / 2 * CW + CW / 2) * 4;
+        px[mid..mid + 4].copy_from_slice(&[255, 0, 0, 255]);
+        let alpha: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        bleed(&mut px);
+        assert_eq!(px.as_chunks::<4>().0.iter().map(|p| p[3]).collect::<Vec<u8>>(), alpha);
+        // a clear neighbour took the red
+        assert_eq!(&px[mid + 4..mid + 7], &[255, 0, 0]);
+        // all clear and all opaque pictures are left alone
+        let mut clear = vec![0u8; CW * CH * 4];
+        bleed(&mut clear);
+        assert!(clear.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn picture_edges_do_not_fade() {
+        // a 1 x 1 picture filling the sticker: every pixel fully red and opaque
+        let mut e = Edit::from_image(solid(1, 1, [255, 0, 0, 255]), "p".into(), "p".into());
+        let r = e.result().clone();
+        assert!(
+            r.as_chunks::<4>().0.iter().all(|p| *p == [255, 0, 0, 255]),
+            "1x1 picture faded"
+        );
+        // a thin strip filling the sticker: no pale bands at the top and bottom
+        let mut e = Edit::from_image(solid(1024, 10, [0, 0, 255, 255]), "p".into(), "p".into());
+        let r = e.result().clone();
+        assert!(r.as_chunks::<4>().0.iter().all(|p| p[3] == 255 && p[2] == 255));
+        // "show whole picture" leaves the area outside the picture clear
+        let mut e = Edit::from_image(solid(100, 10, [0, 255, 0, 255]), "p".into(), "p".into());
+        e.set_fit(true);
+        let r = e.result().clone();
+        assert_eq!(r[3], 0, "corner outside the picture");
+        let c = (CH / 2 * CW + CW / 2) * 4;
+        assert_eq!(&r[c..c + 4], &[0, 255, 0, 255]);
+        // sampling straight: outside is transparent, inside at the very border is the border colour
+        let e = Edit::from_image(solid(4, 4, [10, 20, 30, 255]), "p".into(), "p".into());
+        assert_eq!(e.sample(-0.01, 2.0), [0.0; 4]);
+        assert_eq!(e.sample(4.0, 2.0), [0.0; 4]);
+        let s = e.sample(0.0, 0.0);
+        assert!((s[3] - 255.0).abs() < 1e-3 && (s[0] - 10.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn zoom_at_keeps_the_point_under_the_cursor() {
+        let mut e = Edit::from_image(solid(300, 200, [1, 2, 3, 255]), "p".into(), "p".into());
+        let pic_point = |e: &Edit, ox: f32, oy: f32| {
+            let (dx, dy, s) = e.placement();
+            ((ox - dx) / s, (oy - dy) / s)
+        };
+        for (k, ox, oy) in [(1.5, 10.0, 20.0), (0.5, 100.0, 80.0), (3.0, 60.0, 43.0)] {
+            let before = pic_point(&e, ox, oy);
+            e.zoom_at(k, ox, oy);
+            let after = pic_point(&e, ox, oy);
+            assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3);
+        }
+        e.set_zoom(100.0);
+        assert_eq!(e.zoom, 8.0);
+        e.set_zoom(0.0);
+        assert_eq!(e.zoom, 0.2);
+    }
+
+    #[test]
+    fn size_check_before_decoding() {
+        assert!(check_size(16000, 6000).is_ok());
+        assert!(check_size(20000, 200).is_ok());
+        assert!(check_size(30000, 30000).is_err());
+        assert!(check_size(40000, 10).is_err());
+        assert!(check_size(0, 10).is_err());
+        assert!(check_size(10001, 10000).is_err());
+    }
+
+    #[test]
+    fn state_round_trip() {
+        let root = tmp("state");
+        let src = root.join("my picture.png");
+        solid(40, 30, [200, 100, 50, 255]).save(&src).unwrap();
+        let mut e = Edit::import(&root, &src).unwrap();
+        e.set_fit(true);
+        e.zoom_at(1.5, 10.0, 10.0);
+        let (zoom, cx, cy) = (e.zoom, e.cx, e.cy);
+        let mut edits = BTreeMap::new();
+        edits.insert((3, 2), e);
+        save_state(&root, &edits, &BTreeMap::new(), "Name").unwrap();
+        let st = load_state(&root);
+        assert_eq!(st.mod_name, "Name");
+        assert!(st.missing.is_empty() && st.bad_copy.is_none());
+        let ((k, l), got) = (st.edits[0].0, &st.edits[0].1);
+        assert_eq!((k, l), (3, 2));
+        assert!(got.fit && (got.zoom - zoom).abs() < 1e-5 && (got.cx - cx).abs() < 1e-3 && (got.cy - cy).abs() < 1e-3);
+        assert_eq!(got.pic_name, "my picture.png");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_state_is_kept_aside() {
+        let root = tmp("corrupt");
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        std::fs::write(root.join("work").join("state.json"), b"{\"mod_name\": \"Half writ").unwrap();
+        let st = load_state(&root);
+        let bad = st.bad_copy.expect("bad copy name");
+        assert!(st.edits.is_empty());
+        assert!(!root.join("work").join("state.json").exists());
+        assert_eq!(
+            std::fs::read(root.join("work").join(&bad)).unwrap(),
+            b"{\"mod_name\": \"Half writ"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_pictures_are_kept_and_saved_back() {
+        let root = tmp("missing");
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let entries = serde_json::json!({"mod_name": "M", "edits": [
+            {"file": 1, "cell": 1, "pic": "pics/gone.png", "name": "gone.png", "fit": false, "zoom": 2.0, "cx": 5.0, "cy": 6.0},
+            {"file": 2, "cell": 0, "pic": "../../outside.png", "name": "outside", "fit": false, "zoom": 1.0},
+            {"file": 2, "cell": 1, "pic": "C:/Windows/win.ini", "name": "abs", "fit": false, "zoom": 1.0}
+        ]});
+        std::fs::write(root.join("work").join("state.json"), entries.to_string()).unwrap();
+        let st = load_state(&root);
+        assert!(st.edits.is_empty());
+        assert_eq!(st.missing.len(), 3);
+        assert_eq!(st.missing[&(1, 1)].pic_name, "gone.png");
+        // saved back unchanged
+        save_state(&root, &BTreeMap::new(), &st.missing, "M").unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(root.join("work").join("state.json")).unwrap()).unwrap();
+        let list = v["edits"].as_array().unwrap();
+        assert_eq!(list.len(), 3);
+        assert!(list.contains(&entries["edits"][0]));
+        // a new picture on that sticker replaces the missing one
+        let src = root.join("new.png");
+        solid(8, 8, [1, 1, 1, 255]).save(&src).unwrap();
+        let mut edits = BTreeMap::new();
+        edits.insert((1, 1), Edit::import(&root, &src).unwrap());
+        save_state(&root, &edits, &st.missing, "M").unwrap();
+        let st2 = load_state(&root);
+        assert_eq!((st2.edits.len(), st2.missing.len()), (1, 2));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleanup_only_removes_our_unused_copies() {
+        let root = tmp("cleanup");
+        let pics = root.join("work").join("pics");
+        std::fs::create_dir_all(pics.join("456_0.png")).unwrap(); // a folder with our name pattern
+        for n in ["123_0.png", "123_1.png", "my photo.png", "123_x.png", "_1.png"] {
+            std::fs::write(pics.join(n), b"x").unwrap();
+        }
+        // no saved work yet: nothing is touched
+        assert_eq!(clean_unused_pictures(&root), 0);
+        std::fs::write(root.join("work").join("state.json"), b"not json").unwrap();
+        assert_eq!(clean_unused_pictures(&root), 0);
+        let st = serde_json::json!({"mod_name": "M", "edits": [{"file": 0, "cell": 0, "pic": "pics/123_1.png"}]});
+        std::fs::write(root.join("work").join("state.json"), st.to_string()).unwrap();
+        assert_eq!(clean_unused_pictures(&root), 1);
+        assert!(!pics.join("123_0.png").exists());
+        for keep in ["123_1.png", "my photo.png", "123_x.png", "_1.png", "456_0.png"] {
+            assert!(pics.join(keep).exists(), "{} was removed", keep);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn second_copy_cannot_take_the_work_folder() {
+        let root = tmp("lock");
+        let first = lock_work(&root).unwrap();
+        assert!(lock_work(&root).is_err());
+        drop(first);
+        assert!(lock_work(&root).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn huge_and_broken_pictures_are_refused() {
+        let root = tmp("pics");
+        let p = root.join("huge.png");
+        // a 40000 x 1 png: refused from its header (no 160 MB of pixels needed in the test)
+        image::GrayImage::new(40000, 1).save(&p).unwrap();
+        assert!(load_picture(&p).unwrap_err().contains("too big"));
+        std::fs::write(root.join("text.png"), b"hello").unwrap();
+        assert!(load_picture(&root.join("text.png")).is_err());
+        std::fs::write(root.join("empty.png"), b"").unwrap();
+        assert!(load_picture(&root.join("empty.png")).is_err());
+        let big = root.join("big.png");
+        solid(2000, 500, [9, 9, 9, 255]).save(&big).unwrap();
+        let im = load_picture(&big).unwrap();
+        assert_eq!((im.width(), im.height()), (1024, 256));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -831,3 +831,122 @@ pub fn tables_ok() -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn worst(a: &[[u8; 4]; 16], b: &[[u8; 4]; 16]) -> i32 {
+        let mut w = 0;
+        for i in 0..16 {
+            for c in 0..4 {
+                w = w.max((a[i][c] as i32 - b[i][c] as i32).abs());
+            }
+        }
+        w
+    }
+
+    fn round_trip(src: &[[u8; 4]; 16]) -> ([u8; 16], i32) {
+        let b = encode_block(src, 1);
+        (b, worst(src, &decode_block(&b)))
+    }
+
+    fn rng(seed: &mut u32) -> u8 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 17;
+        *seed ^= *seed << 5;
+        (*seed >> 24) as u8
+    }
+
+    #[test]
+    fn tables() {
+        assert!(tables_ok());
+    }
+
+    #[test]
+    fn flat_blocks_are_near_exact() {
+        for c in [
+            [0, 0, 0, 0],
+            [255, 255, 255, 255],
+            [12, 200, 77, 255],
+            [90, 40, 220, 128],
+            [255, 0, 0, 0],
+        ] {
+            let (_, w) = round_trip(&[c; 16]);
+            assert!(w <= 2, "{:?} off by {}", c, w);
+        }
+    }
+
+    #[test]
+    fn gradients_edges_and_alpha() {
+        let mut line = [[0u8; 4]; 16];
+        let mut grad = [[0u8; 4]; 16];
+        let mut edge = [[0u8; 4]; 16];
+        let mut ramp = [[0u8; 4]; 16];
+        for i in 0..16 {
+            let (x, y) = (i % 4, i / 4);
+            line[i] = [(i * 16) as u8, 255 - (i * 16) as u8, 128, 255];
+            grad[i] = [(x * 60) as u8, (y * 60) as u8, 128, 255];
+            edge[i] = if x < 2 { [250, 20, 20, 255] } else { [20, 20, 250, 255] };
+            ramp[i] = [200, 120, 40, (i * 17) as u8];
+        }
+        assert!(round_trip(&line).1 <= 8, "gradient along one colour line");
+        // red and green running at right angles do not lie on one colour line, which BC7 needs per subset
+        assert!(round_trip(&grad).1 <= 40, "two-way gradient");
+        assert!(round_trip(&edge).1 <= 12, "hard edge");
+        assert!(round_trip(&ramp).1 <= 12, "alpha ramp");
+    }
+
+    #[test]
+    fn noise_stays_bounded_and_encoding_is_stable() {
+        let mut seed = 0x1234_5678u32;
+        let mut total = 0f64;
+        for _ in 0..200 {
+            let mut b = [[0u8; 4]; 16];
+            for p in b.iter_mut() {
+                *p = [rng(&mut seed), rng(&mut seed), rng(&mut seed), 255];
+            }
+            let (enc, w) = round_trip(&b);
+            assert!(w <= 160, "noise off by {}", w);
+            total += block_error(&b, &decode_block(&enc)) as f64;
+            // same input gives the same bytes
+            assert_eq!(encode_block(&b, 1), enc);
+        }
+        assert!(total.is_finite());
+    }
+
+    #[test]
+    fn encoder_uses_several_modes_and_decoder_reads_them() {
+        let mut seed = 99u32;
+        let mut seen = [false; 8];
+        let mut blocks: Vec<[[u8; 4]; 16]> = vec![];
+        for k in 0..300 {
+            let mut b = [[0u8; 4]; 16];
+            let base = [rng(&mut seed), rng(&mut seed), rng(&mut seed)];
+            for (i, p) in b.iter_mut().enumerate() {
+                let n = rng(&mut seed) / (1 + (k % 8) as u8 * 30);
+                let a = if k % 3 == 0 { (i * 16) as u8 } else { 255 };
+                *p = [
+                    base[0].wrapping_add(n),
+                    base[1].wrapping_add(if i % 4 < 2 { 0 } else { 90 }),
+                    base[2],
+                    a,
+                ];
+            }
+            blocks.push(b);
+        }
+        for b in &blocks {
+            let enc = encode_block(b, 1);
+            let mode = enc[0].trailing_zeros() as usize;
+            assert!(mode < 8, "mode bits missing");
+            seen[mode] = true;
+            assert!(block_error(b, &decode_block(&enc)).is_finite());
+        }
+        assert!(seen.iter().filter(|&&s| s).count() >= 2, "modes used: {:?}", seen);
+    }
+
+    #[test]
+    fn reserved_mode_decodes_to_transparent_black() {
+        assert_eq!(decode_block(&[0u8; 16]), [[0u8; 4]; 16]);
+    }
+}
