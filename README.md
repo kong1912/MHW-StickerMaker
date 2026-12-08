@@ -1,0 +1,32 @@
+# MHW Chat Sticker Maker
+
+Puts your own pictures on Monster Hunter: World (Iceborne) chat stickers and makes a mod zip. One Windows exe, no other tools.
+
+## Use
+1. Start `StickerMaker.exe`. It needs a `vanilla` folder next to it with the game's 30 sticker files `chat_stamp00_ID.tex` ... `chat_stamp29_ID.tex` (from `nativePC/ui/chat/tex/stamp`, unpacked from the game's chunks). They are Capcom's files and are not in this repo.
+2. Click a sticker on the left (30 sets, 5 stickers each).
+3. Drop a picture on the window, or press **Open picture...**. Dropping several pictures fills the next stickers too.
+4. Drag to move the picture and scroll to zoom. The faded part around the frame is what gets cut off. **Fill the sticker** crops to cover the sticker, **Show whole picture** keeps all of it. Arrow keys move 1 px (Shift = 5), `+` / `-` zoom, Ctrl+Z / Ctrl+Y undo / redo. Right-click a sticker for more.
+5. Type a mod name and press **Make mod zip**. The zip and a before/after preview picture go into the `out` folder (**Show zip** opens it).
+6. Install the zip with your mod manager, or copy its `nativePC` folder into the game folder. **How to install** in the app explains both. Only your own game shows the new stickers.
+
+Notes: a sticker is 120 x 86 pixels in the game, so big faces and bold shapes work best. Pictures: png, jpg, webp, bmp; transparency is kept and phone photos are turned upright. Your work is saved in `work` and comes back next time.
+
+## How it works
+Each sticker file is 128 x 512, BC7 sRGB, one mip, 0xC0-byte header (65,728 bytes), with 5 stickers of 120 x 86 stacked from the top. The app decodes the game's file, resizes your picture into the sticker cell (box-filtered, premultiplied alpha), and re-encodes only the 4x4 blocks that touch changed stickers with its own BC7 encoder. Every other block keeps the game's bytes. Each written file is read back and checked before the zip is made. The zip holds `nativePC/ui/chat/tex/stamp/chat_stampNN_ID.tex` for the changed sets only.
+
+## Build
+Rust (stable, GNU or MSVC toolchain), Windows:
+
+```
+cd rust
+cargo build --release
+```
+
+The exe is `rust/target/release/StickerMaker.exe`. Put it in a folder with the `vanilla` folder described above. `stubs/webbrowser` is a small stand-in crate so the build needs no web-browser crate.
+
+Command-line checks: `--test` (decode all 30 game files and re-pack them; the untouched blocks must stay the same), `--encpng <in.png> --out <out.png>` (BC7 round trip of a 128 x 512 picture), `--loadpic <picture> --out <png>`, and `--shot <png> [--select set,sticker] [--zip] [--size WxH] [--help-window] [--keys ...]` (window screenshots for review). `STICKERMAKER_HOME` sets the app folder.
+
+## Credits
+- The sticker file layout was first documented by eigeen in [mhw-stickers-helper](https://github.com/eigeen/mhw-stickers-helper) (MIT licence); it was checked again against the game's files.
+- Monster Hunter: World is by Capcom. No game files are included here.

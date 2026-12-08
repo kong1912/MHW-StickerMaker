@@ -1,0 +1,10 @@
+# build output
+rust/target/
+# the app folder: exe, game sticker files (Capcom, not redistributable), your work and zips
+StickerMaker/
+# local test data, review screenshots, backups
+test/
+shots/
+backup*/
+*.zip
+StickerMaker - screen.png

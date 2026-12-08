@@ -1,0 +1,5 @@
+[package]
+name = "webbrowser"
+version = "1.0.1"
+edition = "2021"
+description = "local stand-in: egui links open with the Windows shell (ShellExecuteW, shell32 is in the bundled MinGW libs; the real crate needs shlwapi)"
