@@ -1,4 +1,6 @@
 #![windows_subsystem = "windows"]
+// The BC7 codec and the pixel loops index several arrays with the same counter; iterator chains would read worse there.
+#![allow(clippy::needless_range_loop)]
 //! MHW Chat Sticker Maker: put your own pictures on the game's chat stickers and get a mod zip.
 mod bc7;
 mod edit;
@@ -11,8 +13,7 @@ pub fn par_map<T: Sync, U: Send>(xs: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U>
     let n = std::thread::available_parallelism()
         .map(|x| x.get())
         .unwrap_or(4)
-        .min(16)
-        .max(1);
+        .clamp(1, 16);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Vec<std::sync::Mutex<Option<U>>> = (0..xs.len()).map(|_| std::sync::Mutex::new(None)).collect();
     std::thread::scope(|sc| {
@@ -182,7 +183,7 @@ fn selftest(root: &std::path::Path) -> i32 {
         let (mut n0, mut lit) = (0, 0);
         // semi-clear pixels brighter than their alpha = plain (not premultiplied) alpha
         let (mut semi, mut bright) = (0, 0);
-        for p in t.rgba.chunks_exact(4) {
+        for p in t.rgba.as_chunks::<4>().0 {
             if p[3] == 0 {
                 n0 += 1;
                 if p[0] as u32 + p[1] as u32 + p[2] as u32 > 24 {

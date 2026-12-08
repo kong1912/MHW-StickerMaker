@@ -481,9 +481,7 @@ fn pca_ends(px: &[[f32; 4]], w: &[f32], nc: usize) -> ([f32; 4], [f32; 4]) {
     }
     axis = {
         let mut a = [0f32; 4];
-        for c in 0..nc {
-            a[c] = cov[big][c];
-        }
+        a[..nc].copy_from_slice(&cov[big][..nc]);
         if a.iter().all(|x| x.abs() < 1e-6) {
             axis
         } else {
@@ -589,7 +587,7 @@ fn fit_subset(px: &[[f32; 4]], w: &[f32], nc: usize, bits: [u32; 4], pmode: u8, 
                 idx[i] = bi.0 as u32;
                 err += bi.1;
             }
-            if best.as_ref().map_or(true, |b| err < b.err) {
+            if best.as_ref().is_none_or(|b| err < b.err) {
                 best = Some(SubFit {
                     q: [q0, q1],
                     p: [pc[0].unwrap_or(0), pc[1].unwrap_or(0)],

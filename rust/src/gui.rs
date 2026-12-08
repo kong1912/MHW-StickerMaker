@@ -345,7 +345,7 @@ impl App {
     ) -> Option<(TextureHandle, Option<TextureHandle>)> {
         let e = self.edits.get_mut(&k)?;
         let ver = e.version();
-        let need_new = self.edit_tex.get(&k).map_or(true, |(v, _, _)| *v != ver);
+        let need_new = self.edit_tex.get(&k).is_none_or(|(v, _, _)| *v != ver);
         if need_new {
             let img = e.result().clone();
             let t = ctx.load_texture(
@@ -633,7 +633,7 @@ impl eframe::App for App {
                     if btn(ui, "  Make mod zip  ", true, false, n > 0).clicked() {
                         self.make_zip();
                     }
-                    let zip_ok = self.last_zip.as_ref().map_or(false, |z| z.exists());
+                    let zip_ok = self.last_zip.as_ref().is_some_and(|z| z.exists());
                     if btn(ui, "Show zip", false, false, zip_ok)
                         .on_hover_text("Open the out folder with the new zip picked")
                         .clicked()

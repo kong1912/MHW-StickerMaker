@@ -254,7 +254,7 @@ impl Edit {
 
     /// the 120 x 86 sticker (RGBA, straight alpha)
     pub fn result(&mut self) -> &Vec<u8> {
-        if self.cache.as_ref().map_or(true, |c| c.0 != self.ver) {
+        if self.cache.as_ref().is_none_or(|c| c.0 != self.ver) {
             let s = self.scale();
             let n = ((1.5 / s).ceil() as usize).clamp(1, 24); // samples per output pixel side when shrinking
             let rows: Vec<usize> = (0..CH).collect();
@@ -296,7 +296,7 @@ impl Edit {
 
     /// the sticker as the game will show it: placed in its file and packed with the same encoder as the zip
     pub fn compressed(&mut self, game: &tex::Tex, cell: usize) -> &Vec<u8> {
-        if self.comp.as_ref().map_or(true, |c| c.0 != self.ver) {
+        if self.comp.as_ref().is_none_or(|c| c.0 != self.ver) {
             let res = self.result().clone();
             let mut rgba = game.rgba.clone();
             paste(&mut rgba, &res, cell);
@@ -319,7 +319,7 @@ impl Edit {
 /// fully transparent pixels take the colour of their nearest visible neighbours (alpha stays 0), so the game's smooth
 /// scaling does not pull a dark rim in around cut-out pictures
 fn bleed(px: &mut [u8]) {
-    let mut known: Vec<bool> = px.chunks_exact(4).map(|p| p[3] > 0).collect();
+    let mut known: Vec<bool> = px.as_chunks::<4>().0.iter().map(|p| p[3] > 0).collect();
     if known.iter().all(|&k| k) || !known.iter().any(|&k| k) {
         return;
     }
@@ -357,7 +357,7 @@ fn bleed(px: &mut [u8]) {
                 }
                 if n > 0 {
                     for c in 0..3 {
-                        px[i * 4 + c] = ((acc[c] + n / 2) / n) as u8;
+                        px[i * 4 + c] = (acc[c] + n / 2).checked_div(n).unwrap_or(0) as u8;
                     }
                     known[i] = true;
                     changed = true;
@@ -662,7 +662,7 @@ fn preview_sheet(pairs: &[(Vec<u8>, Vec<u8>)]) -> image::RgbaImage {
     let s = 2u32;
     let pw = CW as u32 * s * 2 + pad * 3;
     let ph = CH as u32 * s + pad * 2;
-    let rows = ((pairs.len() + per - 1) / per).max(1) as u32;
+    let rows = pairs.len().div_ceil(per).max(1) as u32;
     let mut im = image::RgbaImage::from_pixel(
         pw * per.min(pairs.len().max(1)) as u32,
         ph * rows,

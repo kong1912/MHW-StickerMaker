@@ -104,7 +104,7 @@ pub fn embedded(i: usize) -> &'static [u8] {
 pub fn decode(blocks: &[u8]) -> Vec<u8> {
     let mut rgba = vec![0u8; TW * TH * 4];
     let bw = TW / 4;
-    for (bi, b) in blocks.chunks_exact(16).enumerate() {
+    for (bi, b) in blocks.as_chunks::<16>().0.iter().enumerate() {
         let (bx, by) = (bi % bw, bi / bw);
         let px = bc7::decode_block(b);
         for i in 0..16 {
