@@ -35,4 +35,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Design 
 
 ## Credits
 - The sticker file layout was first documented by eigeen in [mhw-stickers-helper](https://github.com/eigeen/mhw-stickers-helper) (MIT licence); it was checked again against the game's files.
+- Licences of the libraries and fonts built into the exe: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 - Includes the game's original chat sticker textures (`assets/vanilla`), (c) Capcom, used only so the tool can rebuild sticker sheets. Not affiliated with Capcom.
