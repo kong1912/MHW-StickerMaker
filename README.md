@@ -1,6 +1,8 @@
 # MHW Chat Sticker Maker
 
-Puts your own pictures on Monster Hunter: World (Iceborne) chat stickers and makes a mod zip. One Windows exe, no other tools.
+**Windows only.** Puts your own pictures on Monster Hunter: World (Iceborne) chat stickers and makes a mod zip. One Windows exe, no other tools.
+
+Download `StickerMaker.exe` from [Releases](https://github.com/kong1912/MHW-StickerMaker/releases). Not affiliated with Capcom.
 
 ## Use
 1. Start `StickerMaker.exe`. Nothing to unpack: the game's 30 sticker files are built into the exe.
@@ -16,7 +18,7 @@ Notes: a sticker is 120 x 86 pixels in the game, so big faces and bold shapes wo
 Each sticker file is 128 x 512, BC7 sRGB, one mip, 0xC0-byte header (65,728 bytes), with 5 stickers of 120 x 86 stacked from the top. The app decodes the game's file, resizes your picture into the sticker cell (box-filtered, premultiplied alpha), and re-encodes only the 4x4 blocks that touch changed stickers with its own BC7 encoder. Every other block keeps the game's bytes. Each written file is read back and checked before the zip is made. The zip holds `nativePC/ui/chat/tex/stamp/chat_stampNN_ID.tex` for the changed sets only.
 
 ## Build
-Rust (stable, GNU or MSVC toolchain), Windows:
+Rust 1.88 or newer (GNU or MSVC toolchain), on Windows:
 
 ```
 cargo build --release
@@ -27,6 +29,9 @@ The exe is `target/release/StickerMaker.exe` and runs on its own. The game's sti
 Tests: `cargo test` (unit tests, no game files needed). Before a pull request also run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`; GitHub Actions runs all of them on every push (`.github/workflows/ci.yml`) and keeps the built exe as a download.
 
 Command-line checks: `--test` (decode all 30 game files and re-pack them; the untouched blocks must stay the same), `--encpng <in.png> --out <out.png>` (BC7 round trip of a 128 x 512 picture), `--loadpic <picture> --out <png>`, and `--shot <png> [--select set,sticker] [--zip] [--size WxH] [--help-window] [--keys ...] [--drop "a.png|b.png"]` (window screenshots for review). `STICKERMAKER_HOME` sets the app folder.
+
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Design notes are in `docs/`.
 
 ## Credits
 - The sticker file layout was first documented by eigeen in [mhw-stickers-helper](https://github.com/eigeen/mhw-stickers-helper) (MIT licence); it was checked again against the game's files.

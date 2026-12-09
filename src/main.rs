@@ -2,6 +2,10 @@
 // The BC7 codec and the pixel loops index several arrays with the same counter; iterator chains would read worse there.
 #![allow(clippy::needless_range_loop)]
 //! MHW Chat Sticker Maker: put your own pictures on the game's chat stickers and get a mod zip.
+// The app uses the Windows file dialog, shell and screen APIs, and the game itself runs on Windows.
+#[cfg(not(windows))]
+compile_error!("MHW Chat Sticker Maker is a Windows program: build it on Windows (GNU or MSVC toolchain).");
+
 mod bc7;
 mod edit;
 mod gui;

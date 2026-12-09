@@ -1,8 +1,17 @@
 [package]
-name = "sticker_maker"
-version = "0.1.0"
+name = "mhw-sticker-maker"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.88"
+description = "Put your own pictures on Monster Hunter: World chat stickers and make a mod zip (Windows)"
+license = "MIT"
+authors = ["Kongpop Boonma"]
+repository = "https://github.com/kong1912/MHW-StickerMaker"
+readme = "README.md"
+keywords = ["monster-hunter", "mod", "stickers", "bc7", "egui"]
+categories = ["games", "multimedia::images"]
+# the game's sticker files in assets/ are Capcom's: not for crates.io
+publish = false
 
 [[bin]]
 name = "StickerMaker"
