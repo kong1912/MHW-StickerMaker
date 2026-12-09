@@ -42,7 +42,7 @@ fn app_dir() -> PathBuf {
         .unwrap_or(PathBuf::from("."))
 }
 
-static ICON_PNG: &[u8] = include_bytes!("app_icon.png");
+static ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();

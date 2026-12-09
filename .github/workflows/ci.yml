@@ -9,9 +9,6 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: rust
     steps:
       - uses: actions/checkout@v4
 
@@ -20,8 +17,6 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
 
       - name: Format
         run: cargo fmt --check
@@ -44,4 +39,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: StickerMaker
-          path: rust/target/release/StickerMaker.exe
+          path: target/release/StickerMaker.exe

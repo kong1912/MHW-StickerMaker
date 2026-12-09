@@ -1,5 +1,5 @@
 # build output
-rust/target/
+/target/
 # the app folder: exe, game sticker files (Capcom, not redistributable), your work and zips
 StickerMaker/
 # local test data, review screenshots, backups

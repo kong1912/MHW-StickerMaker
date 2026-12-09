@@ -1,4 +1,4 @@
-//! Local stand-in for the `webbrowser` crate (NPCSwapper build): opens a URL with ShellExecuteW (shell32).
+//! Local stand-in for the `webbrowser` crate: opens a URL with ShellExecuteW (shell32). See README.md.
 use std::io;
 #[link(name = "shell32")]
 extern "system" {
