@@ -30,7 +30,7 @@ impl App {
             h(ui, "1. Make the zip");
             t(ui, "Put pictures on the stickers you want, type a mod name, press \"Make mod zip\". The zip appears in the app's \"out\" folder (\"Show zip\" opens it).");
             h(ui, "2a. Install with a mod manager (easiest)");
-            t(ui, "In Vortex or Fluffy Mod Manager, add the zip like any other Monster Hunter World mod and turn it on.");
+            t(ui, "In your mod manager, add the zip like any other Monster Hunter World mod and turn it on.");
             h(ui, "2b. Or install by hand");
             t(ui, "Open the zip and copy its \"nativePC\" folder into the game folder (the folder with MonsterHunterWorld.exe). If Windows asks, choose to merge the folders.");
             h(ui, "3. In the game");

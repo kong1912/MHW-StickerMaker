@@ -62,7 +62,7 @@ The app never touches the game or your mod manager. Press **How to install** for
 
 ![How to install](images/how-to-install.png)
 
-- **Mod manager (easiest):** add the zip in Vortex or Fluffy Mod Manager like any other Monster Hunter World mod, then turn it on.
+- **Mod manager (easiest):** add the zip in your mod manager like any other Monster Hunter World mod, then turn it on.
 - **By hand:** open the zip and copy its `nativePC` folder into the game folder (the one with `MonsterHunterWorld.exe`). Choose to merge the folders if Windows asks.
 
 **To remove it:** turn the mod off in the mod manager, or delete the `chat_stampNN_ID.tex` files from `nativePC\ui\chat\tex\stamp` in the game folder.
