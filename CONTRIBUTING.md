@@ -29,6 +29,8 @@ All three must pass; GitHub Actions runs them on every push and pull request (`.
 
 ## Where things are
 
+See [docs/architecture.md](docs/architecture.md) for the full map and data flow.
+
 | Path | What |
 |---|---|
 | `src/main.rs` | start-up, command-line checks (`--test`, `--shot`, ...) |
@@ -39,7 +41,8 @@ All three must pass; GitHub Actions runs them on every push and pull request (`.
 | `src/zipw.rs` | small zip writer |
 | `assets/` | the game's sticker files and the app icon |
 | `vendor/webbrowser` | small stand-in crate, see its README |
-| `docs/` | design notes |
+| `docs/` | user guide, architecture, file format, release checklist; `docs/history/` older notes |
+| `tools/` | helper scripts (`third_party_licenses.py`) |
 
 ## Reporting a bug
 
