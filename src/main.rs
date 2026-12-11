@@ -34,21 +34,71 @@ pub fn par_map<T: Sync, U: Send>(xs: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U>
     slots.into_iter().map(|s| s.into_inner().unwrap().unwrap()).collect()
 }
 
+/// The folder for work\ and out\: STICKERMAKER_HOME if set, else next to the exe. When the exe sits in a folder the
+/// app may not write to (Program Files, a read-only share), %APPDATA%\MHW Chat Sticker Maker is used instead.
 fn app_dir() -> PathBuf {
     if let Ok(v) = std::env::var("STICKERMAKER_HOME") {
         if !v.is_empty() {
             return PathBuf::from(v);
         }
     }
-    std::env::current_exe()
+    let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|x| x.to_path_buf()))
-        .unwrap_or(PathBuf::from("."))
+        .unwrap_or(PathBuf::from("."));
+    let appdata = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("MHW Chat Sticker Maker"));
+    pick_app_dir(exe_dir, appdata, can_write)
+}
+
+fn pick_app_dir(exe_dir: PathBuf, appdata: Option<PathBuf>, writable: impl Fn(&std::path::Path) -> bool) -> PathBuf {
+    // work already saved next to the exe stays in use
+    if exe_dir.join("work").is_dir() || writable(&exe_dir) {
+        return exe_dir;
+    }
+    match appdata {
+        Some(a) if std::fs::create_dir_all(&a).is_ok() => a,
+        _ => exe_dir,
+    }
+}
+
+/// can a file be made in this folder (tried with a small file that is removed again)
+fn can_write(dir: &std::path::Path) -> bool {
+    let t = dir.join(format!(".write_test_{}", std::process::id()));
+    let ok = std::fs::write(&t, b"").is_ok();
+    let _ = std::fs::remove_file(&t);
+    ok
 }
 
 static ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
 
+/// on a crash, write what happened to crash.log in the app folder, so a bug report can include it
+fn log_crashes() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let when = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let text = format!(
+            "MHW Chat Sticker Maker {} crashed (unix time {}):\n{}\n\n",
+            env!("CARGO_PKG_VERSION"),
+            when,
+            info
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(app_dir().join("crash.log"))
+        {
+            use std::io::Write;
+            let _ = f.write_all(text.as_bytes());
+        }
+        default(info);
+    }));
+}
+
 fn main() {
+    log_crashes();
     let a: Vec<String> = std::env::args().collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
     if let Some(inp) = get("--encpng") {
@@ -111,6 +161,7 @@ fn main() {
     let help = a.iter().any(|x| x == "--help-window");
     let keys = get("--keys");
     let drop = get("--drop");
+    let todo = get("--do");
     let opts = eframe::NativeOptions {
         viewport: vp
             .with_title("MHW Chat Sticker Maker")
@@ -140,6 +191,9 @@ fn main() {
             }
             if let Some(d) = &drop {
                 gui::set_shot_drop(&mut app, d);
+            }
+            if let Some(d) = &todo {
+                gui::set_shot_do(&mut app, d);
             }
             Ok(Box::new(app))
         }),
@@ -218,4 +272,28 @@ extern "system" {
 extern "system" {
     fn SystemParametersInfoW(action: u32, param: u32, pv: *mut std::ffi::c_void, win_ini: u32) -> i32;
     fn GetDpiForSystem() -> u32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_folder_falls_back_to_appdata_when_the_exe_folder_is_read_only() {
+        let base = std::env::temp_dir().join(format!("sm_appdir_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (exe, ad) = (base.join("exe"), base.join("appdata").join("MHW Chat Sticker Maker"));
+        std::fs::create_dir_all(&exe).unwrap();
+        assert_eq!(pick_app_dir(exe.clone(), Some(ad.clone()), |_| true), exe);
+        assert!(can_write(&exe));
+        // read-only exe folder: %APPDATA% is made and used
+        assert_eq!(pick_app_dir(exe.clone(), Some(ad.clone()), |_| false), ad);
+        assert!(ad.is_dir());
+        // no %APPDATA%: stay next to the exe (saving then reports the problem)
+        assert_eq!(pick_app_dir(exe.clone(), None, |_| false), exe);
+        // work already next to the exe keeps being used
+        std::fs::create_dir_all(exe.join("work")).unwrap();
+        assert_eq!(pick_app_dir(exe.clone(), Some(ad), |_| false), exe);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
