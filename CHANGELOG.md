@@ -2,6 +2,27 @@
 
 All notable changes to MHW Chat Sticker Maker. Dates are UTC.
 
+## 1.1.0 - 2026-12-11
+
+### Added
+- Paste with Ctrl+V (or right-click a sticker, **Paste picture**): a picture copied in a browser or chat app, a screenshot, or picture files copied in Explorer.
+- **Turn** (quarter turn to the right) and **Mirror** buttons. Both are saved with your work.
+- Keyboard use of the sticker list: Tab into it, the arrow keys move between stickers and pick them, Esc goes back to moving the picture. Every button shows a focus ring.
+- If the exe folder is read-only, work and zips go to `%APPDATA%\MHW Chat Sticker Maker`.
+- A crash writes `crash.log` in the app folder, for bug reports.
+- New app icon: the thumbs-up hunter from Set 1.
+
+### Changed
+- Colours meet WCAG AA contrast (title bar, picked options, "changed" counts, missing-picture notes); the changed mark has a tick, so it does not rest on colour alone.
+- Plain status messages go away after 12 seconds; problems stay, in bold, until **OK** is pressed.
+- Error messages use plain words instead of Windows error codes.
+- The Open dialog belongs to the app window; the "already open" screen has the app's look.
+- Keys no longer act on the picture while the help window or a right-click menu is open; Ctrl + / - is left to the window zoom.
+- Undo steps share pictures and previews, so they cost almost no memory.
+
+### Not changed
+- Zips: for the same pictures and framing the zip is byte-for-byte the same as 1.0.0. Saved work from 1.0.0 opens as before.
+
 ## 1.0.0 - 2026-12-09
 
 First public version.

@@ -33,7 +33,7 @@ See [docs/architecture.md](docs/architecture.md) for the full map and data flow.
 
 | Path | What |
 |---|---|
-| `src/main.rs` | start-up, command-line checks (`--test`, `--shot`, ...) |
+| `src/main.rs` | start-up, app folder, crash log, command-line checks (`--test`, `--shot`, ...) |
 | `src/gui/` | the window: top bar, sticker list, editor, previews, status bar |
 | `src/edit.rs` | one sticker edit (picture + framing), saved work, building the mod zip |
 | `src/tex.rs` | reading and writing the game's sticker `.tex` files |

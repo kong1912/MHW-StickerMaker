@@ -9,21 +9,22 @@ MHW Chat Sticker Maker puts your own pictures on the chat stickers of Monster Hu
 1. Download `MHW-StickerMaker-vX.Y.Z.zip` from [Releases](https://github.com/kong1912/MHW-StickerMaker/releases) and unzip it into its own folder, for example `Documents\StickerMaker`.
 2. Run `StickerMaker.exe`. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (see [FAQ](#windows-protected-your-pc)).
 
-The app keeps your work in a `work` folder next to the exe and puts the zips it makes in an `out` folder there. Pick a folder you can write to: Program Files is not a good place.
+The app keeps your work in a `work` folder next to the exe and puts the zips it makes in an `out` folder there. If it may not write there (for example in Program Files), it uses `%APPDATA%\MHW Chat Sticker Maker` instead; **Open output folder** always shows where the zips are.
 
 ## The window
 
-- **Left:** the game's 30 sticker sets with 5 stickers each. A green dot marks a sticker you changed. "3 changed" under a set name counts them. Sets 28 to 30 are blank in the game files and may not show up in the game.
+- **Left:** the game's 30 sticker sets with 5 stickers each. A green dot with a tick marks a sticker you changed. "3 changed" under a set name counts them. Sets 28 to 30 are blank in the game files and may not show up in the game.
 - **Right:** the editor for the sticker you picked, with before and after previews and a real-size row.
-- **Bottom:** the mod name, **Make mod zip**, and a status line that tells you what just happened.
+- **Bottom:** the mod name, **Make mod zip**, and a status line that tells you what just happened. Plain messages go away after a few seconds; problems stay in bold red until you press **OK** next to them.
 
 ## Put a picture on a sticker
 
 1. Click a sticker on the left.
 2. Drop a picture on the window, or press **Open picture...**. PNG, JPG, WebP and BMP work.
-3. To fill several stickers at once, drop several pictures. The first goes on the sticker you picked, and the rest go on the stickers after it, in order.
+3. Or paste it with **Ctrl+V**: a picture copied in a browser or chat app ("Copy image"), a screenshot (Win+Shift+S), or picture files copied in Explorer.
+4. To fill several stickers at once, drop, open or paste several pictures. The first goes on the sticker you picked, and the rest go on the stickers after it, in order.
 
-Right-click a sticker for **Open picture for this sticker...** and **Use the game's sticker** (takes your picture off again).
+Right-click a sticker for **Open picture for this sticker...**, **Paste picture (Ctrl+V)** and **Use the game's sticker** (takes your picture off again).
 
 Large photos are opened in the background with a progress count. Pictures larger than 100 megapixels, or wider or taller than 32768 pixels, are refused. Phone photos are turned upright. The app keeps its own copy of each picture (at most 1024 px on a side) in `work\pics`, so you can move or delete the original afterwards.
 
@@ -37,8 +38,14 @@ The big area shows your picture with the sticker frame on top. The faded part ou
 | Zoom | Scroll the mouse wheel over the picture, use the Zoom slider, or press `+` / `-` |
 | Cover the whole sticker | **Fill the sticker** (crops the sides that stick out) |
 | Fit the whole picture in | **Show whole picture** (the rest of the sticker stays see-through) |
+| Turn it a quarter turn to the right | **Turn** |
+| Flip it left to right | **Mirror** |
 | Start over | **Centre again** (100 % zoom, centred) |
 | Undo / redo | **Undo** / **Redo**, or Ctrl+Z / Ctrl+Y |
+
+### Without a mouse
+
+Press **Tab** until a ring shows around a sticker in the list, then use the arrow keys to move between stickers: the one with the ring is picked. **Esc** takes the ring away, and the arrow keys move the picture again. Tab also reaches every button, and Enter or Space presses it.
 
 **After (as the game will show it)** is the real result: the sticker packed the same way as in the zip. **Real size** shows it at 120 x 86 pixels, the size it has in the game, on a dark and a light background.
 
@@ -77,7 +84,7 @@ The app never touches the game or your mod manager. Press **How to install** for
 
 ## Your work is saved
 
-Every change is saved to `work\state.json` a moment after you make it, and everything comes back the next time you start the app. To move your work to another PC, copy the whole folder with the exe, `work` and `out`.
+Every change is saved to `work\state.json` a moment after you make it, and everything comes back the next time you start the app. To move your work to another PC, copy the whole folder with the exe, `work` and `out`. Turning and mirroring are saved too.
 
 ## FAQ
 
@@ -109,7 +116,10 @@ Only one window may use a `work` folder at a time, so no work gets lost. Close t
 The picture for that sticker is missing from `work\pics`. The sticker is kept: put the file back and restart, open a new picture, or right-click it and choose **Forget the missing picture**.
 
 ### Could not make the zip
-The status line says why. The most common cause is that the zip is open in another program, or the `out` folder is read-only. Close the zip and try again, or move the app to a folder you can write to.
+The status line says why in plain words. The most common cause is that the zip is open in another program. Close it and try again. "Windows refused access" means the folder is read-only or the file is locked; "the disk is full" means what it says.
+
+### Ctrl+V does nothing / "The clipboard holds no picture"
+Copy the picture itself (right-click it, **Copy image**), not its web address or the text around it. Picture files copied in Explorer work too.
 
 ### Bug reports
-Open an [issue](https://github.com/kong1912/MHW-StickerMaker/issues/new?template=bug_report.md) with a screenshot and, if possible, the picture that caused it.
+Open an [issue](https://github.com/kong1912/MHW-StickerMaker/issues/new?template=bug_report.md) with a screenshot and, if possible, the picture that caused it. If the app closed by itself, attach `crash.log` from the app folder.

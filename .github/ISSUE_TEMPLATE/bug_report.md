@@ -16,6 +16,9 @@ A short description of the problem.
 **Screenshot**
 If you can, add a screenshot of the app (and of the game, for in-game problems).
 
+**crash.log**
+If the app closed by itself, attach `crash.log` from the app folder (next to the exe).
+
 **The picture**
 If the problem is with one picture, attach it (or say its size and type, e.g. 4000 x 3000 JPG).
 

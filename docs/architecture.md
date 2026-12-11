@@ -22,7 +22,7 @@ src/
     input.rs       keyboard, dropped files, drop overlay
     textures.rs    GPU textures for stickers, pictures, checkerboard
     shot.rs        --shot review mode (scripted screenshots)
-    win.rs         Windows calls: Open dialog, Explorer, ShellExecute
+    win.rs         Windows calls: Open dialog, Explorer, ShellExecute, reading the clipboard
 assets/            the game's 30 sticker files (Capcom) and the app icon
 vendor/webbrowser  stand-in for the webbrowser crate (see its README)
 tools/             helper scripts (licence list for releases)
@@ -47,19 +47,25 @@ Edit (work\pics copy, ≤1024 px, RGBA) + framing (fit / zoom / centre)
 out\<name>.zip (zipw, read back first) + out\<name> - preview.png
 ```
 
-The "After" preview uses the same path (`Edit::compressed`), so what you see is what the zip holds. Results are cached per edit version: a change makes a new version, and the previews are redrawn from it.
+The "After" preview uses the same path (`Edit::compressed`), so what you see is what the zip holds. Results are cached per edit version: a change makes a new version, and the previews are redrawn from it. The picture and the cached results sit behind `Arc`, so an undo step (a copy of all edits) costs almost nothing and undoing shows the cached previews again.
+
+**Turn** and **Mirror** (`Edit::rotate`, `Edit::mirror`) change the picture in memory and move the framing centre with it. The copy in `work\pics` stays as it was; `state.json` stores the turns and the mirror and applies them again on load (mirror first, then the turns).
+
+**Paste** (`App::paste`, `win::read_clipboard`): files copied in Explorer (`CF_HDROP`) go the same way as dropped files; a copied picture comes as PNG bytes or a bitmap (`CF_DIB`, turned into `.bmp` bytes) and is read by `edit::load_picture_bytes` with the same size checks as a file. Windows does not pass Ctrl+V on as a key when the clipboard holds no text, so `input.rs` reads the key state itself.
 
 Pictures are opened on a worker thread (`App::put_pictures`, `poll_loading`) so the window stays usable. A counter shows progress in the status line.
 
 ## Saved work
 
-Everything lives next to the exe, or in `STICKERMAKER_HOME` if that is set:
+Everything lives next to the exe, or in `STICKERMAKER_HOME` if that is set. If the exe folder is read-only (and holds no `work` folder yet), `%APPDATA%\MHW Chat Sticker Maker` is used (`main.rs`, `pick_app_dir`):
 
 ```
-work\state.json        mod name + one entry per changed sticker: set, sticker, picture file, name, fit, zoom, centre
+work\state.json        mod name + one entry per changed sticker: set, sticker, picture file, name, fit, zoom, centre,
+                       and "rot" (quarter turns) / "flip" only when used
 work\pics\<time>_<n>.png  the app's copies of your pictures
 work\.lock             held open without sharing while the app runs: a second copy of the app sees it and shows "already open"
 out\                   zips and preview sheets
+crash.log              written only if the app crashes (panic message and place)
 ```
 
 - `state.json` is written to `state.json.part` first, then renamed, so a crash never leaves half a file.
@@ -70,9 +76,9 @@ out\                   zips and preview sheets
 
 ## Tests and CI
 
-- `cargo test` runs 23 unit tests: BC7 tables, modes and error bounds; tex read/write and malformed files (made-up data); only changed rows re-encoded; resampling, bleed and zoom; picture size limits; saved work (round trip, corrupt file, missing pictures, clean-up, work-folder lock); zip CRC and read-back. They need no game files.
+- `cargo test` runs 31 unit tests: BC7 tables, modes and error bounds; tex read/write and malformed files (made-up data); only changed rows re-encoded; resampling, bleed and zoom; turn and mirror (and their save round trip); pasted pictures and clipboard bitmaps; plain error text; picture size limits; saved work (round trip, corrupt file, missing pictures, clean-up, work-folder lock); the app-folder fallback; the Open dialog struct size; zip CRC and read-back. They need no game files.
 - `StickerMaker.exe --test` decodes the 30 built-in game files, re-packs one sticker per set from its own pixels, and checks that untouched blocks keep the game's bytes and that sizes match. It prints `ALL OK`.
-- `--shot <png>` with `--select`, `--keys`, `--drop`, `--zip`, `--size` and `--help-window` makes repeatable window screenshots. They were used to check that refactors change no pixels.
+- `--shot <png>` with `--select`, `--keys`, `--drop`, `--do paste,turn,mirror`, `--zip`, `--size` and `--help-window` makes repeatable window screenshots. They were used to check that refactors change no pixels. The review window counts as focused, so keyboard focus (Tab) shows in them.
 - `.github/workflows/ci.yml` runs on windows-latest for every push and pull request: `cargo fmt --check`, build, test, `clippy -D warnings`, the self-test, and it uploads the built exe.
 
 ## Why a stand-in webbrowser crate

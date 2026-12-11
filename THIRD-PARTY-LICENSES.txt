@@ -1,4 +1,4 @@
-MHW Chat Sticker Maker 1.0.0 - third-party licences
+MHW Chat Sticker Maker 1.1.0 - third-party licences
 ========================================================================
 StickerMaker.exe is MIT-licensed (see LICENSE). It contains the third-party code,
 fonts and data listed below. For crates offered under several licences
