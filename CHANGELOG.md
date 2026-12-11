@@ -2,6 +2,11 @@
 
 All notable changes to MHW Chat Sticker Maker. Dates are UTC.
 
+## 1.1.1 - 2026-12-11
+
+### Fixed
+- "Could not make the zip: ... did not pack well" for good stickers. The check after packing stopped the zip when a single pixel moved a lot, which the game's compressed format (BC7) does now and then at hard transparent edges (Microsoft's TexConv does too). It now stops only when a sticker is really broken: an average difference above 20 (good stickers are about 1-4), or more than 2 % of its pixels far off.
+
 ## 1.1.0 - 2026-12-11
 
 ### Added

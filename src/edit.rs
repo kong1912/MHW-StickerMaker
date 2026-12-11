@@ -606,6 +606,42 @@ pub fn load_state(root: &Path) -> State {
     st
 }
 
+/// Did sticker `ci` of a sheet come back from the packed file close to what was asked for? BC7 keeps only a few
+/// colours per 4 x 4 block, so a few single pixels at hard clear edges can move a lot (Microsoft's TexConv moves them
+/// too); that is normal. A broken sticker is wrong almost everywhere, so the check looks at the visible pixels as a whole:
+/// the average difference, and how many pixels are far off.
+pub fn packed_ok(want: &[u8], got: &[u8], ci: usize) -> Result<(), String> {
+    /// average difference (0-255 per channel) above which a sticker counts as broken; good stickers are about 1-4
+    const MAX_MEAN: f64 = 20.0;
+    /// a pixel this far off counts as "far off"; more than 2 % of them means broken
+    const FAR: i32 = 96;
+    let (mut sum, mut n, mut far) = (0f64, 0usize, 0usize);
+    for y in ci * CH..(ci + 1) * CH {
+        for x in 0..CW {
+            let o = (y * tex::TW + x) * 4;
+            if want[o + 3] > 32 {
+                let d: Vec<i32> = (0..4).map(|c| (want[o + c] as i32 - got[o + c] as i32).abs()).collect();
+                sum += d.iter().sum::<i32>() as f64 / 4.0;
+                n += 1;
+                if d.iter().any(|&v| v > FAR) {
+                    far += 1;
+                }
+            }
+        }
+    }
+    if n == 0 {
+        return Ok(());
+    }
+    let mean = sum / n as f64;
+    if mean > MAX_MEAN || far * 50 > n {
+        return Err(format!(
+            "average difference {:.1}, {} of {} pixels far off",
+            mean, far, n
+        ));
+    }
+    Ok(())
+}
+
 /// delete the app's own picture copies (work\pics\<number>_<n>.png) that the saved work no longer names.
 /// Only runs when the saved work file was read fine; the pictures you picked yourself are never touched.
 pub fn clean_unused_pictures(root: &Path) -> usize {
@@ -749,24 +785,8 @@ pub fn build_mod(
         }
         let back = tex::read(&data)?;
         for &ci in cells {
-            let mut worst = 0i32;
-            for y in ci * CH..(ci + 1) * CH {
-                for x in 0..CW {
-                    let o = (y * tex::TW + x) * 4;
-                    if rgba[o + 3] > 32 {
-                        for c in 0..4 {
-                            worst = worst.max((rgba[o + c] as i32 - back.rgba[o + c] as i32).abs());
-                        }
-                    }
-                }
-            }
-            if worst > 96 {
-                return Err(format!(
-                    "set {} sticker {} did not pack well (difference {})",
-                    fi + 1,
-                    ci + 1,
-                    worst
-                ));
+            if let Err(why) = packed_ok(&rgba, &back.rgba, ci) {
+                return Err(format!("set {} sticker {} did not pack well ({})", fi + 1, ci + 1, why));
             }
             let cut = |px: &[u8]| {
                 let mut v = vec![0u8; CW * CH * 4];
@@ -1038,6 +1058,54 @@ mod tests {
         assert!(e.picture().chunks(4).all(|p| p[3] == 255));
         assert!(Edit::import_pasted(&root, b"not a picture").is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// a sheet with sticker 2 filled with one colour, and a copy with some pixels changed
+    fn sheets(colour: [u8; 4]) -> (Vec<u8>, Vec<u8>) {
+        let mut want = vec![0u8; tex::TW * tex::TH * 4];
+        for y in 2 * CH..3 * CH {
+            for x in 0..CW {
+                want[(y * tex::TW + x) * 4..][..4].copy_from_slice(&colour);
+            }
+        }
+        let got = want.clone();
+        (want, got)
+    }
+
+    #[test]
+    fn a_few_far_off_pixels_at_edges_still_pack_well() {
+        // like a real sticker: everything a little off, and 3 single pixels far off (BC7 at a hard clear edge)
+        let (want, mut got) = sheets([200, 150, 60, 255]);
+        for (i, v) in got.iter_mut().enumerate() {
+            if i % 4 != 3 && *v > 0 {
+                *v -= 3;
+            }
+        }
+        for x in [0, 40, 119] {
+            got[((2 * CH + 5) * tex::TW + x) * 4] = 60;
+        }
+        assert!(packed_ok(&want, &got, 2).is_ok());
+        // the other stickers of the sheet are not looked at
+        assert!(packed_ok(&want, &vec![0; want.len()], 0).is_ok());
+    }
+
+    #[test]
+    fn a_broken_sticker_is_caught() {
+        // wrong everywhere (for example garbage blocks)
+        let (want, got) = sheets([200, 150, 60, 255]);
+        let black = vec![0u8; got.len()];
+        assert!(packed_ok(&want, &black, 2).unwrap_err().contains("average difference"));
+        // or right on average but with many pixels far off (a stripe of broken blocks: 4 of 86 rows = 4.7 %)
+        let mut striped = got.clone();
+        for y in 2 * CH + 10..2 * CH + 14 {
+            for x in 0..CW {
+                striped[(y * tex::TW + x) * 4..][..4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        assert!(packed_ok(&want, &striped, 2).is_err());
+        // clear pixels do not count
+        let (clear, _) = sheets([200, 150, 60, 0]);
+        assert!(packed_ok(&clear, &black, 2).is_ok());
     }
 
     #[test]
