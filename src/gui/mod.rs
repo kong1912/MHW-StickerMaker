@@ -21,12 +21,16 @@ mod textures;
 mod top_bar;
 mod win;
 
-pub use shot::{set_shot_drop, set_shot_help, set_shot_keys, set_shot_selection};
+pub use shot::{set_shot_do, set_shot_drop, set_shot_help, set_shot_keys, set_shot_selection};
 use style::*;
+
+/// how many changes Undo can take back (each step shares its pictures with the others, so steps are small)
+const UNDO_STEPS: usize = 60;
 
 /// things a click asks for, done after the frame is drawn
 enum Act {
     Open(Option<(usize, usize)>),
+    Paste(Option<(usize, usize)>),
     Revert((usize, usize)),
     Undo,
     Redo,
@@ -49,11 +53,14 @@ pub struct App {
     pic_tex: HashMap<String, TextureHandle>, // whole picture, for the faded view around the frame
     sel: (usize, usize),
     mod_name: String,
-    status: (String, bool), // text, is error
+    status: (String, bool),            // text, is error
+    status_since: (String, f64),       // the status text and when it first showed: plain messages go away after a while
+    paste_down: bool,                  // Ctrl+V held last frame (a paste happens once per press)
+    key_focus: Option<(usize, usize)>, // sticker that has the keyboard focus (Tab, arrow keys)
     last_zip: Option<PathBuf>,
     save_due: bool,
     last_save: f64,
-    undo: Vec<BTreeMap<(usize, usize), Edit>>,
+    undo: std::collections::VecDeque<BTreeMap<(usize, usize), Edit>>, // oldest first, at most UNDO_STEPS
     redo: Vec<BTreeMap<(usize, usize), Edit>>,
     last_ck: Option<(String, f64)>,
     show_help: bool,
@@ -63,6 +70,7 @@ pub struct App {
     scroll_sel: u32,
     shot_keys: Vec<(Key, egui::Modifiers)>,
     shot_drop: Vec<PathBuf>,
+    shot_do: Vec<String>,
     missing: BTreeMap<(usize, usize), Missing>, // saved stickers whose picture is gone: kept and saved back
     loading: Option<Loading>,
     work_lock: Option<WorkLock>, // None = another copy of the app has this work folder open
@@ -93,10 +101,13 @@ impl App {
             sel: (0, 0),
             mod_name: "My Chat Stickers".into(),
             status: (String::new(), false),
+            status_since: (String::new(), 0.0),
+            paste_down: false,
+            key_focus: None,
             last_zip: None,
             save_due: false,
             last_save: 0.0,
-            undo: vec![],
+            undo: Default::default(),
             redo: vec![],
             last_ck: None,
             show_help: false,
@@ -106,6 +117,7 @@ impl App {
             scroll_sel: 3,
             shot_keys: vec![],
             shot_drop: vec![],
+            shot_do: vec![],
             missing: BTreeMap::new(),
             loading: None,
             work_lock: None,
@@ -158,15 +170,15 @@ impl App {
                 return;
             }
         }
-        self.undo.push(self.edits.clone());
-        if self.undo.len() > 60 {
-            self.undo.remove(0);
+        self.undo.push_back(self.edits.clone());
+        if self.undo.len() > UNDO_STEPS {
+            self.undo.pop_front();
         }
         self.redo.clear();
         self.last_ck = Some((tag.into(), now));
     }
     fn undo(&mut self) {
-        if let Some(prev) = self.undo.pop() {
+        if let Some(prev) = self.undo.pop_back() {
             self.redo.push(std::mem::replace(&mut self.edits, prev));
             self.save_due = true;
             self.last_ck = None;
@@ -175,7 +187,7 @@ impl App {
     }
     fn redo(&mut self) {
         if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.edits, next));
+            self.undo.push_back(std::mem::replace(&mut self.edits, next));
             self.save_due = true;
             self.last_ck = None;
             self.status = ("Redone.".into(), false);
@@ -274,7 +286,7 @@ impl App {
             }
         }
         if n == 0 {
-            self.undo.pop();
+            self.undo.pop_back();
         } else {
             self.save_due = true;
         }
@@ -302,6 +314,28 @@ impl App {
         self.status = (msg, !bad.is_empty() || skipped > 0);
     }
 
+    /// Ctrl+V: files copied in Explorer, or a copied picture (browser, chat, screenshot), go on the picked sticker
+    fn paste(&mut self, now: f64) {
+        match win::read_clipboard() {
+            win::Clip::Files(v) => self.put_pictures(v),
+            win::Clip::Picture(d) => {
+                if self.loading.is_some() {
+                    self.status = ("Still opening the last pictures - try again when that is done.".into(), true);
+                    return;
+                }
+                let r = Edit::import_pasted(&self.root, &d);
+                self.place_pictures(self.sel, vec![(PathBuf::from("pasted picture"), r)], now);
+            }
+            win::Clip::Nothing => {
+                self.status = (
+                    "The clipboard holds no picture. Copy a picture (or picture files in Explorer) first, then press Ctrl+V."
+                        .into(),
+                    true,
+                )
+            }
+        }
+    }
+
     fn make_zip(&mut self) {
         let name = clean_name(&self.mod_name);
         if self.edits.is_empty() {
@@ -326,7 +360,7 @@ impl App {
                 );
                 self.last_zip = Some(zp);
             }
-            Err(e) => self.status = (format!("Could not make the zip: {}", e), true),
+            Err(e) => self.status = (format!("Could not make the zip: {}", friendly_error(&e)), true),
         }
     }
 
@@ -342,6 +376,12 @@ impl App {
                     if !ps.is_empty() {
                         self.put_pictures(ps);
                     }
+                }
+                Act::Paste(k) => {
+                    if let Some(k) = k {
+                        self.sel = k;
+                    }
+                    self.paste(now);
                 }
                 Act::Revert(k) if !self.edits.contains_key(&k) && self.missing.remove(&k).is_some() => {
                     self.save_due = true;
@@ -377,7 +417,7 @@ impl App {
                 self.save_due = false;
                 self.last_save = now;
                 if let Err(e) = self.save_work() {
-                    self.status = (format!("Could not save your work: {}", e), true);
+                    self.status = (format!("Could not save your work: {}", friendly_error(&e)), true);
                 }
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(300));
@@ -387,15 +427,60 @@ impl App {
 
     /// shown when another copy of the app already has this work folder open
     fn locked_screen(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE).inner_margin(egui::Margin::same(40.0))).show(ctx, |ui| {
-            ui.label(egui::RichText::new("The Sticker Maker is already open").font(fb(22.0)).color(INK));
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("Another window of the app is using this work folder:\n{}\n\nOnly one window may use it at a time, so no work gets lost. Close the other window, then press Try again.",
-                self.root.join("work").display())).font(f(14.0)).color(INK));
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                if btn(ui, "  Try again  ", true, false, true).clicked() { self.open_work(); }
-                if btn(ui, "Close", false, false, true).clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+        egui::TopBottomPanel::top("top_locked")
+            .exact_height(style::layout::TOP_BAR_H)
+            .frame(
+                egui::Frame::none()
+                    .fill(HEADER)
+                    .inner_margin(egui::Margin::symmetric(22.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("MHW Chat Sticker Maker")
+                                .font(fb(22.0))
+                                .color(Color32::WHITE),
+                        );
+                    });
+                });
+            });
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(PANEL)).show(ctx, |ui| {
+            ui.add_space((ui.available_height() / 2.0 - 130.0).max(24.0));
+            ui.vertical_centered(|ui| {
+                egui::Frame::none()
+                    .fill(Color32::WHITE)
+                    .stroke(egui::Stroke::new(1.0_f32, BUTTON_OFF))
+                    .rounding(egui::Rounding::same(12.0))
+                    .inner_margin(egui::Margin::same(28.0))
+                    .show(ui, |ui| {
+                        ui.set_width(560.0f32.min(ui.available_width() - 60.0));
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.label(egui::RichText::new("The Sticker Maker is already open").font(fb(22.0)).color(INK));
+                            ui.add_space(10.0);
+                            ui.label(
+                                egui::RichText::new("Another window of the app is using this work folder:")
+                                    .font(f(14.0))
+                                    .color(INK),
+                            );
+                            ui.label(
+                                egui::RichText::new(self.root.join("work").display().to_string())
+                                    .font(f(13.0))
+                                    .color(SUB),
+                            );
+                            ui.add_space(10.0);
+                            ui.label(egui::RichText::new("Only one window may use it at a time, so no work gets lost. Close the other window, then press Try again.").font(f(14.0)).color(INK));
+                            ui.add_space(16.0);
+                            ui.horizontal(|ui| {
+                                if btn(ui, "  Try again  ", true, false, true).clicked() {
+                                    self.open_work();
+                                }
+                                if btn(ui, "Close", false, false, true).clicked() {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            });
+                        });
+                    });
             });
         });
     }
@@ -440,6 +525,7 @@ impl eframe::App for App {
         }
 
         self.run_acts(acts, now);
+        self.age_status(ctx, now);
         if hovering {
             self.drop_overlay(ctx);
         }

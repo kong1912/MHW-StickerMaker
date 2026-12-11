@@ -166,6 +166,19 @@ impl App {
                 let b = btn(ui, "Show whole picture", false, fit, true)
                     .on_hover_text("Shrink the picture so all of it fits; the rest stays see-through");
                 let c = btn(ui, "Centre again", false, false, true).on_hover_text("Back to 100% zoom, picture centred");
+                let turn =
+                    btn(ui, "Turn", false, false, true).on_hover_text("Turn the picture a quarter turn to the right");
+                let mirror = btn(ui, "Mirror", false, false, true).on_hover_text("Flip the picture left to right");
+                if turn.clicked() || mirror.clicked() {
+                    self.checkpoint("", now);
+                    let e = self.edits.get_mut(&k).unwrap();
+                    if turn.clicked() {
+                        e.rotate();
+                    } else {
+                        e.mirror();
+                    }
+                    self.save_due = true;
+                }
                 if (a.clicked() && fit) || (b.clicked() && !fit) {
                     self.checkpoint("", now);
                     self.edits.get_mut(&k).unwrap().set_fit(b.clicked());
@@ -270,7 +283,7 @@ impl App {
             p.text(
                 er.center(),
                 Align2::CENTER_CENTER,
-                "Drop a picture here\n(or press Open picture...)",
+                "Drop a picture here\n(or Open picture..., or Ctrl+V)",
                 fb(18.0),
                 SKY_DEEP,
             );

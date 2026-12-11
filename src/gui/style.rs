@@ -2,17 +2,30 @@
 use eframe::egui::{self, vec2, Color32, FontFamily, FontId, Rounding, Stroke};
 use std::path::Path;
 
+// Text colours below reach WCAG AA contrast (4.5:1) on the background they are used on.
+/// title bar (white text on it: 5.1:1)
+pub const HEADER: Color32 = Color32::from_rgb(0x12, 0x73, 0xB0);
+/// light accent: drop overlay, hover ring
 pub const SKY: Color32 = Color32::from_rgb(0x2F, 0xB0, 0xF0);
+/// main buttons, selection, headings (5.5:1 on white)
 pub const SKY_DEEP: Color32 = Color32::from_rgb(0x0B, 0x6E, 0xA8);
 pub const SKY_LIGHT: Color32 = Color32::from_rgb(0x9C, 0xD8, 0xF7);
+/// picked option of a two-way switch (SKY_DEEP text on it: 4.7:1)
+pub const SKY_PALE: Color32 = Color32::from_rgb(0xDC, 0xEF, 0xFB);
 pub const INK: Color32 = Color32::from_rgb(0x1E, 0x2A, 0x36);
 pub const SUB: Color32 = Color32::from_rgb(0x5B, 0x6B, 0x7A);
 pub const PANEL: Color32 = Color32::from_rgb(0xF4, 0xF8, 0xFB);
+/// "changed" dot (a shape, with a white tick)
 pub const GREEN: Color32 = Color32::from_rgb(0x22, 0xB5, 0x73);
+/// "N changed" text (4.6:1 on the panel)
+pub const GREEN_TEXT: Color32 = Color32::from_rgb(0x13, 0x80, 0x4F);
 pub const RED: Color32 = Color32::from_rgb(0xC0, 0x39, 0x2B);
 pub const SLATE: Color32 = Color32::from_rgb(0x3A, 0x41, 0x4B);
-pub const ORANGE: Color32 = Color32::from_rgb(0xD9, 0x6C, 0x06);
+/// missing picture: "!" dot and text (4.7:1 on white)
+pub const ORANGE: Color32 = Color32::from_rgb(0xB8, 0x5A, 0x00);
 pub const BUTTON: Color32 = Color32::from_rgb(0xE8, 0xEE, 0xF3);
+pub const BUTTON_OFF: Color32 = Color32::from_rgb(0xDD, 0xE3, 0xE8);
+pub const TEXT_OFF: Color32 = Color32::from_rgb(0x5F, 0x6B, 0x77);
 /// backgrounds behind the before / after previews
 pub const PREVIEW_DARK: Color32 = Color32::from_rgb(0x2B, 0x2F, 0x36);
 pub const PREVIEW_LIGHT: Color32 = Color32::from_rgb(0xE9, 0xED, 0xF1);
@@ -92,12 +105,11 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
 
 /// one look for every button: `strong` = filled blue (main action), `on` = picked option of a two-way switch
 pub fn btn(ui: &mut egui::Ui, text: &str, strong: bool, on: bool, enabled: bool) -> egui::Response {
-    let (fill, col) = if strong {
-        (if enabled { SKY_DEEP } else { Color32::from_gray(185) }, Color32::WHITE)
-    } else if on {
-        (SKY, Color32::WHITE)
-    } else {
-        (BUTTON, INK)
+    let (fill, col, stroke) = match (strong, on, enabled) {
+        (true, _, true) => (SKY_DEEP, Color32::WHITE, Stroke::NONE),
+        (true, _, false) => (BUTTON_OFF, TEXT_OFF, Stroke::NONE),
+        (false, true, _) => (SKY_PALE, SKY_DEEP, Stroke::new(1.5_f32, SKY_DEEP)),
+        (false, false, _) => (BUTTON, INK, Stroke::NONE),
     };
     let b = egui::Button::new(
         egui::RichText::new(text)
@@ -107,12 +119,27 @@ pub fn btn(ui: &mut egui::Ui, text: &str, strong: bool, on: bool, enabled: bool)
     .fill(fill)
     .rounding(Rounding::same(7.0))
     .min_size(vec2(0.0, 30.0))
-    .stroke(Stroke::NONE);
+    .stroke(stroke)
+    // a greyed-out button must not take the keyboard focus (egui would take it and drop it, ending the Tab round)
+    .sense(if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    });
     let r = ui.add_enabled(enabled, b);
     if r.hovered() && enabled {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    focus_ring(ui, &r, INK);
     r
+}
+
+/// the ring around the widget that has the keyboard focus (after Tab)
+pub fn focus_ring(ui: &egui::Ui, r: &egui::Response, col: Color32) {
+    if r.has_focus() {
+        ui.painter()
+            .rect_stroke(r.rect.expand(3.0), Rounding::same(9.0), Stroke::new(2.0_f32, col));
+    }
 }
 
 /// light look, white panels, the app's spacing and the Windows UI fonts
@@ -122,6 +149,9 @@ pub fn apply(ctx: &egui::Context) {
     style.visuals = egui::Visuals::light();
     style.visuals.panel_fill = Color32::WHITE;
     style.visuals.selection.bg_fill = SKY;
+    // keyboard focus: a clear dark-blue ring on every widget
+    style.visuals.selection.stroke = Stroke::new(2.0_f32, SKY_DEEP);
+    style.visuals.widgets.hovered.fg_stroke.color = INK;
     style.spacing.item_spacing = vec2(layout::ITEM_GAP, 6.0);
     style.spacing.button_padding = vec2(10.0, 5.0);
     ctx.set_style(style);

@@ -49,15 +49,49 @@ impl App {
                             clean_name(&self.mod_name)
                         ))
                         .font(f(13.0))
-                        .color(SUB),
+                        .color(if n > 0 { GREEN_TEXT } else { SUB }),
                     );
                 });
                 let (t, err) = self.status_line();
-                ui.add(
-                    egui::Label::new(egui::RichText::new(t).font(f(13.0)).color(if err { RED } else { SUB }))
+                ui.horizontal(|ui| {
+                    if err && self.loading.is_none() {
+                        // problems stay until read: a small button puts them away
+                        let x = egui::Button::new(egui::RichText::new("OK").font(fb(12.0)).color(RED))
+                            .fill(egui::Color32::WHITE)
+                            .stroke(egui::Stroke::new(1.0_f32, RED))
+                            .rounding(egui::Rounding::same(5.0))
+                            .min_size(egui::vec2(30.0, 20.0));
+                        if ui.add(x).on_hover_text("Hide this message").clicked() {
+                            self.status = (String::new(), false);
+                        }
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(t)
+                                .font(if err { fb(13.0) } else { f(13.0) })
+                                .color(if err { RED } else { SUB }),
+                        )
                         .truncate(),
-                );
+                    );
+                });
             });
+    }
+
+    /// plain messages ("Undone.", "3 pictures added.") go away after a while; problems stay until "OK" is pressed
+    pub(super) fn age_status(&mut self, ctx: &egui::Context, now: f64) {
+        const SHOW_FOR: f64 = 12.0;
+        if self.status.0 != self.status_since.0 {
+            self.status_since = (self.status.0.clone(), now);
+        }
+        if self.status.1 || self.status.0.is_empty() || self.shot.is_some() {
+            return;
+        }
+        let left = SHOW_FOR - (now - self.status_since.1);
+        if left <= 0.0 {
+            self.status = (String::new(), false);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
     }
 
     /// the text under the buttons: progress while pictures open, else the last message, else a hint

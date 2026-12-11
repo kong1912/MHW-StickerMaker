@@ -1,14 +1,25 @@
-//! Keyboard (undo / redo, arrow keys, + / -) and pictures dropped on the window.
+//! Keyboard (undo / redo, paste, arrow keys, + / -) and pictures dropped on the window.
 use super::style::*;
-use super::App;
+use super::{win, App};
 use crate::tex;
 use eframe::egui::{self, Align2, Color32, Key, Rounding};
 use std::path::PathBuf;
 
+const VK_CONTROL: i32 = 0x11;
+const VK_V: i32 = 0x56;
+
 impl App {
     pub(super) fn keys(&mut self, ctx: &egui::Context, now: f64) {
-        if ctx.wants_keyboard_input() {
+        // Ctrl+V: Windows does not pass it on as a key when the clipboard holds no text, so the key state is read directly
+        let paste = win::key_down(VK_CONTROL) && win::key_down(VK_V);
+        let new_paste = paste && !self.paste_down;
+        self.paste_down = paste;
+        // typing in the mod name, the help window or a right-click menu: the keys belong to them
+        if ctx.wants_keyboard_input() || self.show_help || ctx.memory(|m| m.any_popup_open()) {
             return;
+        }
+        if new_paste && ctx.input(|i| i.focused) {
+            self.paste(now);
         }
         let (undo, redo) = ctx.input_mut(|i| {
             let r = i.consume_key(egui::Modifiers::COMMAND, Key::Y)
@@ -21,8 +32,12 @@ impl App {
         if redo {
             self.redo();
         }
+        if ctx.memory(|m| m.focused().is_none()) {
+            self.key_focus = None;
+        }
         let k = self.sel;
-        if !self.edits.contains_key(&k) {
+        // after Tab the arrow keys move between stickers and buttons (Esc goes back to moving the picture)
+        if !self.edits.contains_key(&k) || ctx.memory(|m| m.focused().is_some()) {
             return;
         }
         let (mut dx, mut dy, mut zk) = (0.0f32, 0.0f32, 1.0f32);
@@ -40,11 +55,14 @@ impl App {
             if i.key_pressed(Key::ArrowDown) {
                 dy += step;
             }
-            if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
-                zk *= 1.1;
-            }
-            if i.key_pressed(Key::Minus) {
-                zk /= 1.1;
+            // Ctrl + / - is left alone (it is the zoom of the whole window)
+            if !i.modifiers.command {
+                if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
+                    zk *= 1.1;
+                }
+                if i.key_pressed(Key::Minus) {
+                    zk /= 1.1;
+                }
             }
         });
         if dx != 0.0 || dy != 0.0 || zk != 1.0 {

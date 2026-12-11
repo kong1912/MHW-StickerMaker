@@ -40,7 +40,8 @@ impl App {
     /// the whole picture of a changed sticker as a smooth (mip-mapped) texture
     pub(super) fn picture_tex(&mut self, ctx: &egui::Context, k: (usize, usize)) -> Option<TextureHandle> {
         let e = self.edits.get(&k)?;
-        if let Some(t) = self.pic_tex.get(&e.pic_file) {
+        let key = e.pic_key();
+        if let Some(t) = self.pic_tex.get(&key) {
             return Some(t.clone());
         }
         let opts = TextureOptions {
@@ -50,17 +51,17 @@ impl App {
             mipmap_mode: Some(egui::TextureFilter::Linear),
         };
         let t = ctx.load_texture(
-            format!("pic_{}", e.pic_file),
+            format!("pic_{}", key),
             egui::ColorImage::from_rgba_unmultiplied([e.src_w, e.src_h], e.picture()),
             opts,
         );
-        self.pic_tex.insert(e.pic_file.clone(), t.clone());
+        self.pic_tex.insert(key, t.clone());
         Some(t)
     }
 
     /// drop the textures of stickers that are gone
     pub(super) fn forget_unused_textures(&mut self) {
-        let live: std::collections::HashSet<String> = self.edits.values().map(|e| e.pic_file.clone()).collect();
+        let live: std::collections::HashSet<String> = self.edits.values().map(|e| e.pic_key()).collect();
         self.pic_tex.retain(|k, _| live.contains(k));
         let edits = &self.edits;
         self.edit_tex.retain(|k, _| edits.contains_key(k));

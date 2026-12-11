@@ -54,7 +54,7 @@ impl App {
                 pos2(lr.left() + 2.0, lr.center().y + 10.0),
                 Align2::LEFT_CENTER,
                 "blank",
-                f(11.5),
+                f(12.0),
                 SUB,
             );
         } else if nset > 0 {
@@ -62,8 +62,8 @@ impl App {
                 pos2(lr.left() + 2.0, lr.center().y + 10.0),
                 Align2::LEFT_CENTER,
                 format!("{} changed", nset),
-                f(11.5),
-                GREEN,
+                f(12.0),
+                GREEN_TEXT,
             );
         }
     }
@@ -94,15 +94,29 @@ impl App {
             p.image(self.game_tex[fi].id(), r, Self::game_uv(ci), Color32::WHITE);
         }
         let selected = self.sel == (fi, ci);
+        // keyboard: Tab into the list, arrow keys move between stickers and pick them
+        // (egui's gained_focus() misses arrow-key moves, so the focused sticker is remembered here)
+        if resp.has_focus() && self.key_focus != Some((fi, ci)) {
+            self.key_focus = Some((fi, ci));
+            self.sel = (fi, ci);
+            ui.scroll_to_rect(r, None);
+        }
+        if resp.has_focus() {
+            p.rect_stroke(r.expand(5.0), Rounding::same(6.0), Stroke::new(2.0_f32, INK));
+        }
         if selected {
-            p.rect_stroke(r.expand(2.0), Rounding::same(4.0), Stroke::new(3.0_f32, SKY));
+            p.rect_stroke(r.expand(2.0), Rounding::same(4.0), Stroke::new(3.0_f32, SKY_DEEP));
         } else if resp.hovered() {
             p.rect_stroke(r.expand(1.0), Rounding::same(3.0), Stroke::new(2.0_f32, SKY_LIGHT));
         }
         if edited {
             let c = pos2(r.right() - 9.0, r.top() + 9.0);
-            p.circle_filled(c, 7.0, GREEN);
-            p.circle_stroke(c, 7.0, Stroke::new(1.5_f32, Color32::WHITE));
+            // a tick inside the dot, so "changed" does not rest on colour alone
+            p.circle_filled(c, 7.5, GREEN);
+            p.circle_stroke(c, 7.5, Stroke::new(1.5_f32, Color32::WHITE));
+            let tick = Stroke::new(1.8_f32, Color32::WHITE);
+            p.line_segment([c + egui::vec2(-3.5, 0.2), c + egui::vec2(-1.0, 2.8)], tick);
+            p.line_segment([c + egui::vec2(-1.0, 2.8), c + egui::vec2(3.6, -2.6)], tick);
         } else if self.missing.contains_key(&(fi, ci)) {
             let c = pos2(r.right() - 9.0, r.top() + 9.0);
             p.circle_filled(c, 8.0, ORANGE);
@@ -137,6 +151,10 @@ impl App {
         resp.context_menu(|ui| {
             if ui.button("Open picture for this sticker...").clicked() {
                 acts.push(Act::Open(Some((fi, ci))));
+                ui.close_menu();
+            }
+            if ui.button("Paste picture (Ctrl+V)").clicked() {
+                acts.push(Act::Paste(Some((fi, ci))));
                 ui.close_menu();
             }
             if edited && ui.button("Use the game's sticker").clicked() {
