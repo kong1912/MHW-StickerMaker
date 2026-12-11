@@ -22,27 +22,25 @@ pub struct Edit {
     pub zoom: f32,
     pub cx: f32,
     pub cy: f32,
+    /// quarter turns clockwise (0..4) and left-right mirror, applied to the picture after loading
+    pub rot: u8,
+    pub flip: bool,
     ver: u64,
-    cache: Option<(u64, Vec<u8>)>,
-    comp: Option<(u64, Vec<u8>)>,
+    cache: Option<(u64, std::sync::Arc<Vec<u8>>)>,
+    comp: Option<(u64, std::sync::Arc<Vec<u8>>)>,
 }
 
+/// A copy for undo shares the picture and the finished previews (all behind `Arc`), so undo snapshots are cheap and
+/// undoing does not redraw stickers that did not change. Every change gives the edit a new version number.
 impl Clone for Edit {
-    /// copy for undo: same picture and framing, fresh version so every preview is redrawn
     fn clone(&self) -> Edit {
         Edit {
             pic_file: self.pic_file.clone(),
             pic_name: self.pic_name.clone(),
-            src_w: self.src_w,
-            src_h: self.src_h,
             src: self.src.clone(),
-            fit: self.fit,
-            zoom: self.zoom,
-            cx: self.cx,
-            cy: self.cy,
-            ver: next_ver(),
-            cache: None,
-            comp: None,
+            cache: self.cache.clone(),
+            comp: self.comp.clone(),
+            ..*self
         }
     }
 }
@@ -73,14 +71,29 @@ fn not_readable(e: image::ImageError) -> String {
 }
 
 pub fn load_picture(p: &Path) -> Result<image::RgbaImage, String> {
-    use image::ImageDecoder;
-    let open = || -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
+    decode_checked(|| {
         image::ImageReader::open(p)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| friendly_error(&e.to_string()))?
             .with_guessed_format()
             .map_err(|e| e.to_string())
-    };
-    // size first, from the file header only: a small file can hold a huge picture
+    })
+}
+
+/// a picture held in memory (from the clipboard), read with the same checks as a file
+pub fn load_picture_bytes(d: &[u8]) -> Result<image::RgbaImage, String> {
+    decode_checked(|| {
+        image::ImageReader::new(std::io::Cursor::new(d))
+            .with_guessed_format()
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// read the size from the header first (a small file can hold a huge picture), then decode with memory limits,
+/// turn phone photos upright (EXIF) and shrink to MAX_SIDE
+fn decode_checked<R: std::io::BufRead + std::io::Seek>(
+    open: impl Fn() -> Result<image::ImageReader<R>, String>,
+) -> Result<image::RgbaImage, String> {
+    use image::ImageDecoder;
     let (w, h) = open()?.into_dimensions().map_err(not_readable)?;
     check_size(w, h)?;
     let mut r = open()?;
@@ -94,10 +107,15 @@ pub fn load_picture(p: &Path) -> Result<image::RgbaImage, String> {
     let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut dy = image::DynamicImage::from_decoder(dec).map_err(not_readable)?;
     dy.apply_orientation(turn);
-    let mut im = dy.to_rgba8();
+    let im = dy.to_rgba8();
     if im.width() == 0 || im.height() == 0 {
         return Err("empty picture".into());
     }
+    Ok(shrink(im))
+}
+
+/// pictures bigger than MAX_SIDE are scaled down (the sticker never needs more)
+fn shrink(mut im: image::RgbaImage) -> image::RgbaImage {
     if im.width().max(im.height()) > MAX_SIDE {
         let k = MAX_SIDE as f32 / im.width().max(im.height()) as f32;
         let (nw, nh) = (
@@ -106,7 +124,50 @@ pub fn load_picture(p: &Path) -> Result<image::RgbaImage, String> {
         );
         im = image::imageops::resize(&im, nw, nh, image::imageops::FilterType::Lanczos3);
     }
-    Ok(im)
+    im
+}
+
+/// quarter turn clockwise of a straight RGBA picture (w x h -> h x w)
+fn turn_rgba(px: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; px.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let (nx, ny) = (h - 1 - y, x);
+            out[(ny * h + nx) * 4..][..4].copy_from_slice(&px[(y * w + x) * 4..][..4]);
+        }
+    }
+    out
+}
+
+fn mirror_rgba(px: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; px.len()];
+    for y in 0..h {
+        for x in 0..w {
+            out[(y * w + (w - 1 - x)) * 4..][..4].copy_from_slice(&px[(y * w + x) * 4..][..4]);
+        }
+    }
+    out
+}
+
+/// Windows error text in plain words, without "(os error 5)" and the app's temporary file names
+pub fn friendly_error(e: &str) -> String {
+    let code = e
+        .rsplit_once("(os error ")
+        .and_then(|(_, r)| r.trim_end_matches(')').trim().parse::<i32>().ok());
+    let plain = match code {
+        Some(5) => "Windows refused access: the file may be open in another program, or the folder is read-only",
+        Some(32) | Some(33) => "the file is open in another program; close it and try again",
+        Some(112) | Some(39) => "the disk is full",
+        Some(2) | Some(3) => "the file or folder was not found",
+        _ => "",
+    };
+    if !plain.is_empty() {
+        return plain.into();
+    }
+    match e.split_once(" (os error ") {
+        Some((head, _)) => head.to_string(),
+        None => e.to_string(),
+    }
 }
 
 impl Edit {
@@ -123,6 +184,8 @@ impl Edit {
             zoom: 1.0,
             cx: 0.0,
             cy: 0.0,
+            rot: 0,
+            flip: false,
             ver: next_ver(),
             cache: None,
             comp: None,
@@ -131,9 +194,62 @@ impl Edit {
         e
     }
 
+    /// key for the picture as shown: the same file turned or mirrored is a different picture
+    pub fn pic_key(&self) -> String {
+        format!("{}#{}{}", self.pic_file, self.rot, if self.flip { "m" } else { "" })
+    }
+
+    /// turn the picture a quarter turn clockwise; the framing turns with it
+    pub fn rotate(&mut self) {
+        self.src = std::sync::Arc::new(turn_rgba(&self.src, self.src_w, self.src_h));
+        let (w, h) = (self.src_w, self.src_h);
+        (self.cx, self.cy) = (h as f32 - self.cy, self.cx);
+        (self.src_w, self.src_h) = (h, w);
+        self.rot = (self.rot + 1) % 4;
+        self.touch();
+    }
+
+    /// mirror the picture left to right; the framing mirrors with it
+    pub fn mirror(&mut self) {
+        self.src = std::sync::Arc::new(mirror_rgba(&self.src, self.src_w, self.src_h));
+        self.cx = self.src_w as f32 - self.cx;
+        // stored as "mirror first, then turn": mirroring after r turns equals mirroring first, then -r turns
+        self.flip = !self.flip;
+        self.rot = (4 - self.rot) % 4;
+        self.touch();
+    }
+
+    /// turn and mirror a freshly loaded picture the way it was saved (mirror first, then the turns)
+    fn apply_saved_transform(&mut self, rot: u8, flip: bool) {
+        if flip {
+            self.mirror();
+        }
+        for _ in 0..rot % 4 {
+            self.rotate();
+        }
+    }
+
     /// copy the picture into the app's work folder (shrunk to 1024 px at most) so the work survives closing the app
     pub fn import(root: &Path, p: &Path) -> Result<Edit, String> {
         let im = load_picture(p)?;
+        let pic_name = p
+            .file_name()
+            .map(|x| x.to_string_lossy().to_string())
+            .unwrap_or_default();
+        Edit::import_image(root, im, pic_name)
+    }
+
+    /// a picture pasted from the clipboard (PNG or BMP bytes): same checks and shrinking as a file
+    pub fn import_pasted(root: &Path, data: &[u8]) -> Result<Edit, String> {
+        let mut im = load_picture_bytes(data)?;
+        // screenshots copied as 32-bit bitmaps often have an empty alpha channel: show them solid
+        if im.pixels().all(|p| p.0[3] == 0) {
+            im.pixels_mut().for_each(|p| p.0[3] = 255);
+        }
+        Edit::import_image(root, im, "pasted picture".into())
+    }
+
+    fn import_image(root: &Path, im: image::RgbaImage, pic_name: String) -> Result<Edit, String> {
         let dir = root.join("work").join("pics");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let stamp = std::time::SystemTime::now()
@@ -149,12 +265,12 @@ impl Edit {
             }
             n += 1;
         }
-        im.save(dir.join(&name))
-            .map_err(|e| format!("cannot save a copy: {}", e))?;
-        let pic_name = p
-            .file_name()
-            .map(|x| x.to_string_lossy().to_string())
-            .unwrap_or_default();
+        im.save(dir.join(&name)).map_err(|e| {
+            format!(
+                "cannot save a copy in the work folder: {}",
+                friendly_error(&e.to_string())
+            )
+        })?;
         Ok(Edit::from_image(im, format!("pics/{}", name), pic_name))
     }
 
@@ -289,7 +405,7 @@ impl Edit {
             });
             let mut px = out_rows.concat();
             bleed(&mut px);
-            self.cache = Some((self.ver, px));
+            self.cache = Some((self.ver, std::sync::Arc::new(px)));
         }
         &self.cache.as_ref().unwrap().1
     }
@@ -310,7 +426,7 @@ impl Edit {
             for y in 0..CH {
                 out[y * CW * 4..(y + 1) * CW * 4].copy_from_slice(&dec[((cell * CH + y) * tex::TW) * 4..][..CW * 4]);
             }
-            self.comp = Some((self.ver, out));
+            self.comp = Some((self.ver, std::sync::Arc::new(out)));
         }
         &self.comp.as_ref().unwrap().1
     }
@@ -461,6 +577,13 @@ pub fn load_state(root: &Path) -> State {
             .unwrap_or(im.width());
         let k = im.width() as f64 / saved_w.max(1) as f64;
         let mut ed = Edit::from_image(im, pf, e["name"].as_str().unwrap_or("").to_string());
+        let (rot, flip) = (
+            e["rot"].as_u64().unwrap_or(0) as u8 % 4,
+            e["flip"].as_bool().unwrap_or(false),
+        );
+        if rot != 0 || flip {
+            ed.apply_saved_transform(rot, flip);
+        }
         ed.fit = e["fit"].as_bool().unwrap_or(false);
         ed.zoom = (e["zoom"].as_f64().unwrap_or(1.0) as f32).clamp(0.2, 8.0);
         if let (Some(x), Some(y)) = (e["cx"].as_f64(), e["cy"].as_f64()) {
@@ -531,7 +654,17 @@ pub fn save_state(
 ) -> Result<(), String> {
     let dir = root.join("work");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut list: Vec<Value> = edits.iter().map(|((fi, ci), e)| json!({"file": fi, "cell": ci, "pic": e.pic_file, "name": e.pic_name, "fit": e.fit, "zoom": e.zoom, "cx": e.cx, "cy": e.cy})).collect();
+    let mut list: Vec<Value> = edits.iter().map(|((fi, ci), e)| {
+        let mut v = json!({"file": fi, "cell": ci, "pic": e.pic_file, "name": e.pic_name, "fit": e.fit, "zoom": e.zoom, "cx": e.cx, "cy": e.cy});
+        // written only when used, so saved work without them reads the same in older versions
+        if e.rot != 0 {
+            v["rot"] = json!(e.rot);
+        }
+        if e.flip {
+            v["flip"] = json!(true);
+        }
+        v
+    }).collect();
     // stickers whose picture is missing are written back unchanged (unless a new picture took their place)
     list.extend(
         missing
@@ -812,6 +945,111 @@ mod tests {
         assert!(got.fit && (got.zoom - zoom).abs() < 1e-5 && (got.cx - cx).abs() < 1e-3 && (got.cy - cy).abs() < 1e-3);
         assert_eq!(got.pic_name, "my picture.png");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// a 3 x 2 picture with a different colour in every pixel
+    fn numbered() -> image::RgbaImage {
+        image::RgbaImage::from_fn(3, 2, |x, y| image::Rgba([(x * 10) as u8, (y * 10) as u8, 7, 255]))
+    }
+
+    #[test]
+    fn turn_and_mirror() {
+        let im = numbered();
+        let mut e = Edit::from_image(im.clone(), "p.png".into(), "p".into());
+        let orig = e.picture().to_vec();
+        e.rotate();
+        assert_eq!((e.src_w, e.src_h), (2, 3));
+        // top-left after a clockwise turn = bottom-left before
+        assert_eq!(&e.picture()[..4], &im.get_pixel(0, 1).0);
+        for _ in 0..3 {
+            e.rotate();
+        }
+        assert_eq!(e.rot, 0);
+        assert_eq!(e.picture(), &orig[..]);
+        e.mirror();
+        assert_eq!(&e.picture()[..4], &im.get_pixel(2, 0).0);
+        e.mirror();
+        assert_eq!(e.picture(), &orig[..]);
+        // the framing centre follows the picture
+        e.cx = 1.0;
+        e.cy = 0.5;
+        e.rotate();
+        assert_eq!((e.cx, e.cy), (1.5, 1.0));
+        e.mirror();
+        assert_eq!(e.cx, 0.5);
+    }
+
+    #[test]
+    fn saved_turns_and_mirror_come_back_the_same() {
+        let root = tmp("turns");
+        let src = root.join("n.png");
+        numbered().save(&src).unwrap();
+        // turn, mirror, turn: the stored (mirror, turns) pair must rebuild the same picture
+        let mut e = Edit::import(&root, &src).unwrap();
+        e.rotate();
+        e.mirror();
+        e.rotate();
+        e.zoom_at(1.3, 20.0, 30.0);
+        let (px, cx, cy, w) = (e.picture().to_vec(), e.cx, e.cy, e.src_w);
+        let mut edits = BTreeMap::new();
+        edits.insert((0, 0), e);
+        save_state(&root, &edits, &BTreeMap::new(), "T").unwrap();
+        let st = load_state(&root);
+        let got = &st.edits[0].1;
+        assert_eq!(got.picture(), &px[..]);
+        assert_eq!(got.src_w, w);
+        assert!((got.cx - cx).abs() < 1e-3 && (got.cy - cy).abs() < 1e-3);
+        // untouched pictures write no turn / mirror keys (saved work stays the same as before)
+        let mut plain = BTreeMap::new();
+        plain.insert((0, 1), Edit::import(&root, &src).unwrap());
+        save_state(&root, &plain, &BTreeMap::new(), "T").unwrap();
+        let text = std::fs::read_to_string(root.join("work").join("state.json")).unwrap();
+        assert!(!text.contains("rot") && !text.contains("flip"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn undo_copies_share_finished_previews() {
+        let mut e = Edit::from_image(solid(50, 40, [9, 9, 9, 255]), "p.png".into(), "p".into());
+        let r = e.result().clone();
+        let mut copy = e.clone();
+        assert_eq!(copy.version(), e.version());
+        assert!(std::ptr::eq(copy.result(), e.result()) || copy.result() == &r);
+        e.pan(3.0, 0.0);
+        assert_ne!(copy.version(), e.version());
+        assert_eq!(copy.result(), &r);
+    }
+
+    #[test]
+    fn pasted_pictures_are_checked_and_shrunk() {
+        let root = tmp("paste");
+        let png = |im: image::RgbaImage| {
+            let mut v = vec![];
+            im.write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png)
+                .unwrap();
+            v
+        };
+        let e = Edit::import_pasted(&root, &png(solid(2000, 500, [1, 2, 3, 255]))).unwrap();
+        assert_eq!((e.src_w, e.src_h), (1024, 256));
+        assert_eq!(e.pic_name, "pasted picture");
+        assert!(root.join("work").join(&e.pic_file).exists());
+        // an all-clear bitmap (screenshot without alpha) is made solid
+        let e = Edit::import_pasted(&root, &png(solid(4, 4, [50, 60, 70, 0]))).unwrap();
+        assert!(e.picture().chunks(4).all(|p| p[3] == 255));
+        assert!(Edit::import_pasted(&root, b"not a picture").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn friendly_errors() {
+        assert!(friendly_error("out\\x.zip.part: Access is denied. (os error 5)").starts_with("Windows refused access"));
+        assert!(friendly_error("The process cannot access the file (os error 32)").contains("open in another program"));
+        assert_eq!(
+            friendly_error("There is not enough space on the disk. (os error 112)"),
+            "the disk is full"
+        );
+        assert_eq!(friendly_error("Something odd (os error 1234)"), "Something odd");
+        assert_eq!(friendly_error("plain text"), "plain text");
     }
 
     #[test]
