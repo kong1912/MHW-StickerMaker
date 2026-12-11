@@ -1,7 +1,9 @@
 # build output
 /target/
-# the app folder: exe, game sticker files (Capcom, not redistributable), your work and zips
+# the app folder next to a local build: exe, your work\ and out\ (zips)
 StickerMaker/
+# written by the app if it crashes (attach it to a bug report instead)
+crash.log
 # local test data, review screenshots, backups
 test/
 shots/
