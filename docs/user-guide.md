@@ -43,6 +43,10 @@ The big area shows your picture with the sticker frame on top. The faded part ou
 | Start over | **Centre again** (100 % zoom, centred) |
 | Undo / redo | **Undo** / **Redo**, or Ctrl+Z / Ctrl+Y |
 
+**Turn** and **Mirror** change only how the picture sits on the sticker. Here the arrow picture was turned once and mirrored:
+
+![A picture turned and mirrored](images/turn-mirror.png)
+
 ### Without a mouse
 
 Press **Tab** until a ring shows around a sticker in the list, then use the arrow keys to move between stickers: the one with the ring is picked. **Esc** takes the ring away, and the arrow keys move the picture again. Tab also reaches every button, and Enter or Space presses it.
