@@ -43,7 +43,7 @@ The big area shows your picture with the sticker frame on top. The faded part ou
 | Start over | **Centre again** (100 % zoom, centred) |
 | Undo / redo | **Undo** / **Redo**, or Ctrl+Z / Ctrl+Y |
 
-**Turn** and **Mirror** change only how the picture sits on the sticker. Here the arrow picture was turned once and mirrored:
+**Turn** and **Mirror** change only how the picture sits on the sticker. Here the picture was turned once and mirrored:
 
 ![A picture turned and mirrored](images/turn-mirror.png)
 
