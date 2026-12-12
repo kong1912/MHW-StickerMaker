@@ -55,7 +55,7 @@ Transparent pictures stay transparent. The checkerboard shows the see-through pa
 
 ## Make the mod zip
 
-1. Type a **Mod name**. It becomes the zip's name.
+1. Type a **Mod name**. It becomes the zip's name (characters Windows doesn't allow in file names are left out, and it is cut to 100 characters).
 2. Press **Make mod zip**. The app builds the changed sticker files, checks each one, and writes:
    - `out\<mod name>.zip`: the mod
    - `out\<mod name> - preview.png`: a before/after sheet of every changed sticker
@@ -109,6 +109,9 @@ Make sure the picture's background is really transparent (PNG or WebP with alpha
 ### "The Sticker Maker is already open"
 Only one window may use a `work` folder at a time, so no work gets lost. Close the other window and press **Try again**. If you closed it a moment ago, wait a second.
 
+### "The work folder cannot be used"
+The app could not write to its `work` folder, for example because the exe sits in a folder Windows protects. The screen says why. Move the app folder somewhere you can change, such as Documents, or fix the folder's permissions, then press **Try again**.
+
 ### "Your saved work could not be read"
 `work\state.json` was damaged, for example by a crash or a full disk. The app starts empty and keeps the old file as `work\state.json.bad-<number>`, so nothing is deleted.
 
@@ -118,8 +121,11 @@ The picture for that sticker is missing from `work\pics`. The sticker is kept: p
 ### Could not make the zip
 The status line says why in plain words. The most common cause is that the zip is open in another program. Close it and try again. "Windows refused access" means the folder is read-only or the file is locked; "the disk is full" means what it says.
 
+### "Could not make the zip: ... did not pack well"
+The check after packing found a sticker that came out badly broken. This should not happen with a normal picture (before 1.1.1 it could appear wrongly for good stickers). If you see it, please open a bug report with that sticker's picture.
+
 ### Ctrl+V does nothing / "The clipboard holds no picture"
-Copy the picture itself (right-click it, **Copy image**), not its web address or the text around it. Picture files copied in Explorer work too.
+Copy the picture itself (right-click it, **Copy image**), not its web address or the text around it. Picture files copied in Explorer work too. A copied folder is not a picture: the status line says so.
 
 ### Bug reports
 Open an [issue](https://github.com/kong1912/MHW-StickerMaker/issues/new?template=bug_report.md) with a screenshot and, if possible, the picture that caused it. If the app closed by itself, attach `crash.log` from the app folder.

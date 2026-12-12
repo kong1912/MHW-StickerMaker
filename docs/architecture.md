@@ -42,12 +42,14 @@ Edit (work\pics copy, ≤1024 px, RGBA) + framing (fit / zoom / centre)
   │  tex::encode_changed: BC7-encode only the block rows of changed stickers (threads: main::par_map)
   ▼
 .tex bytes = game header + blocks
-  │  tex::read again + compare with what was meant (build_mod)
+  │  tex::read again + compare with what was meant (build_mod, packed_ok: a sticker fails only if its average
+  │  difference is over 20 or more than 2 % of its pixels are off by more than 96; BC7 moves a few single pixels
+  │  at hard transparent edges, which is normal)
   ▼
 out\<name>.zip (zipw, read back first) + out\<name> - preview.png
 ```
 
-The "After" preview uses the same path (`Edit::compressed`), so what you see is what the zip holds. Results are cached per edit version: a change makes a new version, and the previews are redrawn from it. The picture and the cached results sit behind `Arc`, so an undo step (a copy of all edits) costs almost nothing and undoing shows the cached previews again.
+The "After" preview uses the same path (`Edit::compressed`), so what you see is what the zip holds. Results are cached per edit version: a change makes a new version, and the previews are redrawn from it. The picture and the cached results sit behind `Arc`, so an undo step (a copy of all edits, plus the missing-picture entries so they come back together) costs almost nothing and undoing shows the cached previews again.
 
 **Turn** and **Mirror** (`Edit::rotate`, `Edit::mirror`) change the picture in memory and move the framing centre with it. The copy in `work\pics` stays as it was; `state.json` stores the turns and the mirror and applies them again on load (mirror first, then the turns).
 
@@ -63,7 +65,8 @@ Everything lives next to the exe, or in `STICKERMAKER_HOME` if that is set. If t
 work\state.json        mod name + one entry per changed sticker: set, sticker, picture file, name, fit, zoom, centre,
                        and "rot" (quarter turns) / "flip" only when used
 work\pics\<time>_<n>.png  the app's copies of your pictures
-work\.lock             held open without sharing while the app runs: a second copy of the app sees it and shows "already open"
+work\.lock             held open without sharing while the app runs: a second copy of the app sees it and shows "already open";
+                       any other error (folder not writable) shows "The work folder cannot be used" with the reason
 out\                   zips and preview sheets
 crash.log              written only if the app crashes (panic message and place)
 ```
@@ -76,7 +79,7 @@ crash.log              written only if the app crashes (panic message and place)
 
 ## Tests and CI
 
-- `cargo test` runs 31 unit tests: BC7 tables, modes and error bounds; tex read/write and malformed files (made-up data); only changed rows re-encoded; resampling, bleed and zoom; turn and mirror (and their save round trip); pasted pictures and clipboard bitmaps; plain error text; picture size limits; saved work (round trip, corrupt file, missing pictures, clean-up, work-folder lock); the app-folder fallback; the Open dialog struct size; zip CRC and read-back. They need no game files.
+- `cargo test` runs 36 unit tests: BC7 tables, modes and error bounds; tex read/write and malformed files (made-up data); only changed rows re-encoded; resampling, bleed and zoom; turn and mirror (and their save round trip); pasted pictures and clipboard bitmaps; plain error text; picture size limits; saved work (round trip, corrupt file, missing pictures, clean-up, work-folder lock); the app-folder fallback; the Open dialog struct size; zip CRC and read-back; the pack check (a few far-off edge pixels pass, broken stickers are caught); and app-level undo / paste cases (a failed paste keeps Redo, Undo brings back a missing-picture sticker, a broken file takes no sticker; `App::with_ctx` builds the app without a window). They need no game files.
 - `StickerMaker.exe --test` decodes the 30 built-in game files, re-packs one sticker per set from its own pixels, and checks that untouched blocks keep the game's bytes and that sizes match. It prints `ALL OK`.
 - `--shot <png>` with `--select`, `--keys`, `--drop`, `--do paste,turn,mirror`, `--zip`, `--size` and `--help-window` makes repeatable window screenshots. They were used to check that refactors change no pixels. The review window counts as focused, so keyboard focus (Tab) shows in them.
 - `.github/workflows/ci.yml` runs on windows-latest for every push and pull request: `cargo fmt --check`, build, test, `clippy -D warnings`, the self-test, and it uploads the built exe.
