@@ -2,6 +2,16 @@
 
 All notable changes to MHW Chat Sticker Maker. Dates are UTC.
 
+## 1.1.2 - 2026-12-13
+
+### Fixed
+- Undo after putting a picture on a sticker whose picture was missing now brings the "missing picture" sticker back, instead of dropping it from the saved work.
+- A paste or open that fails no longer clears Redo (or the oldest Undo step).
+- When several files are dropped or pasted and one of them is not a picture, it no longer uses up a sticker: the next good picture goes there, and no file is left out with an empty "Could not open" message.
+- If the work folder cannot be used (for example the app sits in a folder Windows will not let it change), the app now says so, instead of claiming another window is open.
+- A folder dropped or pasted by mistake says "this is a folder, not a picture".
+- Very long mod names are shortened to 100 characters, so the zip can always be written.
+
 ## 1.1.1 - 2026-12-11
 
 ### Fixed

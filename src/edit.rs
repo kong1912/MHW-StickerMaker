@@ -231,6 +231,9 @@ impl Edit {
 
     /// copy the picture into the app's work folder (shrunk to 1024 px at most) so the work survives closing the app
     pub fn import(root: &Path, p: &Path) -> Result<Edit, String> {
+        if p.is_dir() {
+            return Err("this is a folder, not a picture".into());
+        }
         let im = load_picture(p)?;
         let pic_name = p
             .file_name()
@@ -741,6 +744,8 @@ pub fn clean_name(s: &str) -> String {
         .chars()
         .filter(|c| !"<>:\"/\\|?*".contains(*c) && !c.is_control())
         .collect();
+    // a zip name past about 250 characters cannot be written by Windows; 100 is plenty for a mod name
+    let t: String = t.trim().chars().take(100).collect();
     let t = t.trim().trim_end_matches('.').to_string();
     if t.is_empty() {
         "My Chat Stickers".into()
@@ -865,7 +870,8 @@ mod tests {
         assert_eq!(clean_name("  <>:|?*  "), "My Chat Stickers");
         assert_eq!(clean_name("tab\there"), "tabhere");
         let long = "x".repeat(300);
-        assert_eq!(clean_name(&long), long);
+        assert_eq!(clean_name(&long), "x".repeat(100));
+        assert_eq!(clean_name(&format!("{}. b", "a".repeat(98))), "a".repeat(98));
         for bad in ['<', '>', ':', '"', '/', '\\', '|', '?', '*'] {
             assert!(!clean_name(&format!("a{}b", bad)).contains(bad));
         }
